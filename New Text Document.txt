@@ -1,0 +1,22 @@
+What you can build now (screens only, no calls)
+
+Install Flutter and Android Studio, including the Android SDK and NDK. Then run flutter doctor --android-licenses and accept the licences.
+Run cd "D:\Claude Folder\DEVELOPMENT\VOXPHONE\android_app".
+Run powershell -ExecutionPolicy Bypass -File tools\setup_android.ps1. It creates the Gradle project and manifest, adds the permissions the app needs (microphone, notifications, foreground service and so on), and runs pub get.
+To preview on a phone, turn on Developer options and USB debugging, connect the phone, and run flutter run --dart-define=MOCK=true.
+To build a test APK, run flutter build apk --debug. It lands in build\app\outputs\flutter-apk\app-debug.apk. Copy it to the phone and allow "Install unknown apps". A debug build is for your own testing only.
+
+What is still missing before it can make calls
+
+SIP engine:
+Build PJSIP for Android with the NDK, for arm64-v8a and armeabi-v7a, including the pjsua2 Java bindings.
+Put libpjsua2.so in packages/voxphone_sip/android/src/main/jniLibs/<abi>/ and the generated Java classes in src/main/java/org/pjsip/pjsua2/.
+Implement the methods listed in VoxphoneSipPlugin.kt, with the same behaviour as the Windows plugin in packages/voxphone_sip/windows.
+Calls with the screen off: a foreground service and push notifications are not started. Without them, Android will stop the app from receiving calls in the background.
+
+Before you give an APK to anyone
+
+Build a release version (flutter build apk --release, or flutter build appbundle for the Play Store).
+Sign it with your own keystore. The README warns against shipping a debug-signed APK.
+Ask for the microphone permission at the first call, not at start-up.
+Keep passwords in flutter_secure_storage, which uses the Android Keystore.

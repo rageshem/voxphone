@@ -1,0 +1,19 @@
+name: voxphone_sip
+description: Android native plugin for VOXPHONE. Will wrap PJSIP (pjsua2) behind the Flutter method channel "voxphone/sip".
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.pulse.voxphone_sip
+        pluginClass: VoxphoneSipPlugin
