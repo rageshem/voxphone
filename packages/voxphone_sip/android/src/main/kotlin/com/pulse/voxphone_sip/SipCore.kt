@@ -358,7 +358,7 @@ object SipCore {
             for (c in listOf(ca, cb)) {
                 var held = false
                 val m = c.info.media
-                for (k in 0 until m.size().toInt()) if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD) held = true
+                for (k in 0 until m.size) if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD) held = true
                 if (held) { val p = CallOpParam(true); p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.swigValue().toLong(); c.reinvite(p) }
             }
             ca.wireAudio(); cb.wireAudio()
@@ -406,7 +406,7 @@ object SipCore {
                     if (ci.state != pjsip_inv_state.PJSIP_INV_STATE_CONFIRMED) { watch.remove(id); continue }
                     var idx = 0; var found = false; var held = false
                     val m = ci.media
-                    for (k in 0 until m.size().toInt()) {
+                    for (k in 0 until m.size) {
                         if (m[k].type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
                         idx = m[k].index.toInt(); found = true
                         held = m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD ||
@@ -478,7 +478,7 @@ object SipCore {
     fun codecs(): List<Ev> {
         val out = ArrayList<Ev>()
         val v = ep!!.codecEnum2()
-        for (k in 0 until v.size().toInt()) {
+        for (k in 0 until v.size) {
             val c = v[k]
             val m = Ev(); m["id"] = c.codecId; m["priority"] = c.priority.toInt(); m["desc"] = c.desc
             out.add(m)
@@ -492,7 +492,7 @@ object SipCore {
         val out = ArrayList<Ev>()
         try {
             val v = ep!!.audDevManager().enumDev2()
-            for (k in 0 until v.size().toInt()) {
+            for (k in 0 until v.size) {
                 val d = v[k]
                 val m = Ev(); m["index"] = k; m["name"] = d.name; m["input"] = d.inputCount > 0; m["output"] = d.outputCount > 0
                 out.add(m)
@@ -601,7 +601,7 @@ object SipCore {
             try {
                 val ci = info
                 val m = ci.media
-                for (k in 0 until m.size().toInt())
+                for (k in 0 until m.size)
                     if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) return
                 val mgr = Endpoint.instance().audDevManager()
                 val g = ToneGenerator(); g.createToneGenerator()
@@ -651,7 +651,7 @@ object SipCore {
                 val ci = info
                 var held = false
                 val m = ci.media
-                for (k in 0 until m.size().toInt())
+                for (k in 0 until m.size)
                     if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_REMOTE_HOLD) held = true
                 if (held != remoteHeld && !silent) {
                     remoteHeld = held
@@ -672,7 +672,7 @@ object SipCore {
                 val ci = info
                 val mgr = Endpoint.instance().audDevManager()
                 val m = ci.media
-                for (k in 0 until m.size().toInt()) {
+                for (k in 0 until m.size) {
                     if (m[k].type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
                     if (m[k].status != pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) continue
                     stopRingback()
@@ -699,7 +699,7 @@ object SipCore {
                 val g = ToneGenerator(); g.createToneGenerator()
                 val v = ToneDigitVector()
                 for (c in digits) {
-                    val d = ToneDigit(); d.digit = c.toString(); d.on_msec = 120; d.off_msec = 80; d.volume = 0
+                    val d = ToneDigit(); d.digit = c; d.on_msec = 120; d.off_msec = 80; d.volume = 0
                     v.add(d)
                 }
                 g.playDigits(v)
