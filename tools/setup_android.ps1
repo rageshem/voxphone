@@ -36,6 +36,48 @@ foreach ($g in 'android/app/build.gradle.kts', 'android/app/build.gradle') {
   }
 }
 
+# --- Flutter plugins are built against different Android SDK levels, and one library they share needs level 36 or newer.
+# Build every plugin against 36 (a higher compileSdk only allows newer APIs; it does not change which phones can install the app).
+foreach ($g in 'android/build.gradle.kts', 'android/build.gradle') {
+  if (Test-Path $g) {
+    $t = Get-Content $g -Raw
+    if ($t -notmatch 'VOXPHONE compileSdk') {
+      if ($g.EndsWith('.kts')) {
+        $blk = @'
+// VOXPHONE compileSdk: build every Flutter plugin against Android 36 or newer
+subprojects {
+    if (!state.executed) {
+        afterEvaluate {
+            val ext = extensions.findByName("android")
+            ext?.javaClass?.methods
+                ?.firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
+                ?.invoke(ext, 36)
+        }
+    }
+}
+
+'@
+      } else {
+        $blk = @'
+// VOXPHONE compileSdk: build every Flutter plugin against Android 36 or newer
+subprojects { sub ->
+    if (!sub.state.executed) {
+        sub.afterEvaluate {
+            def ext = sub.extensions.findByName('android')
+            if (ext != null) { ext.compileSdk = 36 }
+        }
+    }
+}
+
+'@
+      }
+      $rx = [regex]'(?m)^subprojects\s*\{'
+      if ($rx.IsMatch($t)) { $t = $rx.Replace($t, ($blk + 'subprojects {'), 1) } else { $t = $t + "`n" + $blk }
+      Set-Content $g $t -Encoding UTF8
+    }
+  }
+}
+
 flutter pub get
 if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
 Write-Host 'Done.'
