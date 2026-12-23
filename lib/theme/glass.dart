@@ -159,9 +159,12 @@ ThemeData buildTheme(VoxStyle s) {
     fontFamily: 'Segoe UI',
     visualDensity: VisualDensity.compact,
   );
+  // On Android the base text theme has no font sizes yet (they are added later), and scaling a missing size fails
+  // with "fontSizeFactor == 1.0". Start from the standard Material sizes when they are missing.
+  final sized = base.textTheme.bodyMedium?.fontSize == null ? Typography.englishLike2021.merge(base.textTheme) : base.textTheme;
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
-    textTheme: base.textTheme.apply(bodyColor: s.text, displayColor: s.text, fontSizeFactor: 0.94),
+    textTheme: sized.apply(bodyColor: s.text, displayColor: s.text, fontSizeFactor: 0.94),
     iconTheme: IconThemeData(color: s.text),
     dialogTheme: DialogThemeData(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
