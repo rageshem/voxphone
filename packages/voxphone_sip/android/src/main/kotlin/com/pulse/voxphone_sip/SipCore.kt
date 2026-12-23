@@ -326,7 +326,7 @@ object SipCore {
 
     fun hangup(id: Int, code: Int) {
         val p = CallOpParam(true)
-        if (code in 200..699) try { p.statusCode = pjsip_status_code.swigToEnum(code) } catch (_: Throwable) {}
+        if (code in 200..699) try { p.statusCode = code } catch (_: Throwable) {}
         val c = calls[id] ?: return                          // already over
         c.hangup(p)
         ringStop()
@@ -336,7 +336,7 @@ object SipCore {
     fun hold(id: Int, on: Boolean) {
         val c = call(id)
         val p = CallOpParam(true)
-        if (on) c.setHold(p) else { p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.swigValue().toLong(); c.reinvite(p) }
+        if (on) c.setHold(p) else { p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.toLong(); c.reinvite(p) }
     }
 
     fun mute(id: Int, on: Boolean) { call(id).setMute(on) }
@@ -359,7 +359,7 @@ object SipCore {
                 var held = false
                 val m = c.info.media
                 for (k in 0 until m.size) if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD) held = true
-                if (held) { val p = CallOpParam(true); p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.swigValue().toLong(); c.reinvite(p) }
+                if (held) { val p = CallOpParam(true); p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.toLong(); c.reinvite(p) }
             }
             ca.wireAudio(); cb.wireAudio()
         } else {
@@ -399,7 +399,7 @@ object SipCore {
                     val ci = c.info
                     if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED) {
                         watch.remove(id)
-                        if (!c.endedSent && !c.silent) pushEnded(id, ci.lastStatusCode.swigValue(), ci.lastReason)
+                        if (!c.endedSent && !c.silent) pushEnded(id, ci.lastStatusCode, ci.lastReason)
                         c.endedSent = true
                         continue
                     }
@@ -574,7 +574,7 @@ object SipCore {
     class VAccount(val uid: Int) : Account() {
         var sig = 0
         override fun onRegState(prm: OnRegStateParam) {
-            val code = prm.code.swigValue()
+            val code = prm.code
             var state = "failed"
             if (code / 100 == 2) state = try { if (info.regIsActive) "ok" else "off" } catch (_: Throwable) { "ok" }
             val e = Ev(); e["type"] = "reg"; e["acc"] = uid; e["state"] = state; e["code"] = code; e["reason"] = prm.reason
@@ -634,7 +634,7 @@ object SipCore {
             if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED) endedSent = true
             if (!silent) {
                 val e = Ev(); e["type"] = "call"; e["call"] = ci.id; e["state"] = st
-                e["code"] = ci.lastStatusCode.swigValue(); e["reason"] = ci.lastReason
+                e["code"] = ci.lastStatusCode; e["reason"] = ci.lastReason
                 push(e)
             }
             if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED) {
