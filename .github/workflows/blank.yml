@@ -18,6 +18,8 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write      # only to publish the APK as a release; nothing else is writable
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -55,8 +57,26 @@ jobs:
       - name: Build the APK
         run: flutter build apk --debug --target-platform android-arm64,android-arm
 
+      # The APK is published as a release of this (private) repository. Releases do not count against the
+      # Actions artifact storage quota, which a free account can fill up.
+      - name: Publish the APK as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=build/app/outputs/flutter-apk/app-debug.apk
+          SUM="$(sha256sum "$APK" | cut -d' ' -f1)"
+          echo "APK sha256: $SUM"
+          gh release create "debug-${{ github.run_number }}" "$APK" \
+            --target "${{ github.sha }}" --prerelease \
+            --title "VOXPHONE Android debug build ${{ github.run_number }}" \
+            --notes "Debug-signed test build of commit ${{ github.sha }}. For testing only. SHA-256: $SUM"
+
+      # Also kept as a short-lived artifact; a full quota must not fail the whole build.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: voxphone-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 3
           if-no-files-found: error
+
