@@ -47,9 +47,17 @@ for ABI in $ABIS; do
   echo "=== PJSIP for $ABI ==="
   make distclean >/dev/null 2>&1 || true
   (cd pjsip-apps/src/swig && make clean >/dev/null 2>&1 || true)
+  # Objects and libraries of the previous ABI must never be reused (the C# binding keeps its pjsua2_wrap.o otherwise,
+  # and the linker fails with "incompatible with armelf_linux_eabi").
+  find pjsip-apps/src/swig \( -name '*.o' -o -name 'libpjsua2.so' \) -delete
   TARGET_ABI="$ABI" ./configure-android --use-ndk-cflags $SSLARG
   make dep && make clean && make
-  (cd pjsip-apps/src/swig && TARGET_ABI="$ABI" make)
+  # Only the Java binding is needed (the default target also builds the C#/MAUI one, which is not used).
+  if (cd pjsip-apps/src/swig && make -n java >/dev/null 2>&1); then
+    (cd pjsip-apps/src/swig && TARGET_ABI="$ABI" make java)
+  else
+    (cd pjsip-apps/src/swig && TARGET_ABI="$ABI" make)
+  fi
 
   LIB="$(find pjsip-apps/src/swig/java/android -name libpjsua2.so -path "*${ABI}*" | head -1)"
   [ -n "$LIB" ] || LIB="$(find pjsip-apps/src/swig/java/android -name libpjsua2.so | head -1)"
