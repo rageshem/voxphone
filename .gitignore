@@ -1,0 +1,20 @@
+build/
+.dart_tool/
+.flutter-plugins*
+.idea/
+android/
+*.iml
+local.properties
+# produced by tools/build_pjsip_android.sh
+packages/voxphone_sip/android/src/main/jniLibs/
+packages/voxphone_sip/android/src/main/java/org/
+
+# --- never commit signing keys, secrets or local settings
+*.jks
+*.keystore
+*.pfx
+*.p12
+key.properties
+.env
+.env.*
+*.log

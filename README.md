@@ -13,9 +13,8 @@ The screens, state and settings are a copy of the Windows app's `lib/` folder, a
 | TLS | needs PJSIP built with OpenSSL (`OPENSSL_DIR`); the default build has UDP, TCP and SRTP only |
 
 ## Get a test APK without installing anything: GitHub Actions
-1. Create a **private** GitHub repository and upload the CONTENT of this folder as its root.
-   Then create the file `.github/workflows/android-apk.yml` in the repository and paste in the content of
-   `github_workflow/android-apk.yml` (GitHub only runs workflows from that exact path).
+1. Create a **private** GitHub repository and push this folder as its root (commands: `GITHUB_STEPS.md`).
+   The workflow is already in place at `.github/workflows/android-apk.yml`.
 2. Open the repository's **Actions** tab, choose "Build VOXPHONE Android APK", press **Run workflow**.
 3. After 30 to 60 minutes (the first run builds PJSIP) download **voxphone-debug-apk** from the run, unzip it,
    copy `app-debug.apk` to the phone and allow "Install unknown apps".
