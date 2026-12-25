@@ -36,8 +36,23 @@ class _DialerPageState extends State<DialerPage> {
       if (_ctl.text.isNotEmpty) AppScope.of(context).stopDialTone();
     });
     HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  /// Phone: the on-screen keypad is the normal way to dial, so the system keyboard stays closed unless the user asks
+  /// for it with the keyboard button (needed for letters, for example 1001@192.168.1.50).
+  bool _sysKb = false;
+
+  void _toggleKeyboard() {
+    setState(() => _sysKb = !_sysKb);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
+      if (!mounted) return;
+      if (_sysKb) {
+        _focus.requestFocus();
+        SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      } else {
+        _focus.unfocus();
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      }
     });
   }
 
@@ -82,8 +97,8 @@ class _DialerPageState extends State<DialerPage> {
     final t = _ctl.text;
     void toEnd() => _ctl.selection = TextSelection.collapsed(offset: _ctl.text.length);
     _ctl.value = TextEditingValue(text: t + s, selection: TextSelection.collapsed(offset: t.length + s.length));
-    _focus.requestFocus();
-    // requestFocus can select the whole text on desktop: put the caret back after the frame.
+    if (_sysKb) _focus.requestFocus();
+    // keep the caret at the end after the frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) toEnd();
     });
@@ -153,7 +168,8 @@ class _DialerPageState extends State<DialerPage> {
             TextField(
               controller: _ctl,
               focusNode: _focus,
-              autofocus: true,
+              autofocus: false,
+              keyboardType: _sysKb ? TextInputType.emailAddress : TextInputType.none,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 26, letterSpacing: 1.0, fontWeight: FontWeight.w300),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9A-Za-z*#+@._:\[\]\-]'))],
@@ -162,10 +178,16 @@ class _DialerPageState extends State<DialerPage> {
                 hintText: 'Number, SIP address or IP',
                 hintStyle: TextStyle(fontSize: 15, letterSpacing: 0, color: P.faint),
                 contentPadding: const EdgeInsets.symmetric(vertical: 13, horizontal: 12),
-                suffixIcon: IconButton(
-                    icon: const Icon(Icons.backspace_outlined, size: 20),
-                    onPressed: _ctl.text.isEmpty ? null : _back,
-                    tooltip: 'Delete'),
+                suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                      icon: Icon(_sysKb ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined, size: 20),
+                      onPressed: _toggleKeyboard,
+                      tooltip: _sysKb ? 'Hide keyboard' : 'Keyboard (letters)'),
+                  IconButton(
+                      icon: const Icon(Icons.backspace_outlined, size: 20),
+                      onPressed: _ctl.text.isEmpty ? null : _back,
+                      tooltip: 'Delete'),
+                ]),
               ),
               onChanged: (_) => setState(() => _msg = null),
             ),

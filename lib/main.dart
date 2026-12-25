@@ -59,7 +59,7 @@ class VoxPhoneApp extends StatelessWidget {
       builder: (context, _) => AppScope(
         state: state,
         child: MaterialApp(
-          title: 'VOXPHONE',
+          title: 'Pulse Voxphone',
           debugShowCheckedModeBanner: false,
           theme: _themeFor(state.style),
           builder: (context, child) => MediaQuery(

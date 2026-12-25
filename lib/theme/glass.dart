@@ -151,6 +151,36 @@ class P {
   static Color wash(double alpha) => s.ink.withValues(alpha: alpha);
 }
 
+/// Colours every text style and shrinks its size by [factor]. TextTheme.apply(fontSizeFactor:) fails on Android with
+/// "fontSizeFactor == 1.0" when a style has no size yet, so the size is taken from the standard Material sizes then.
+TextTheme _scaledText(TextTheme t, double factor, Color color) {
+  const g = Typography.englishLike2021;
+  TextStyle? one(TextStyle? a, TextStyle? geo) {
+    final base = a ?? geo;
+    if (base == null) return null;
+    final size = a?.fontSize ?? geo?.fontSize;
+    return base.copyWith(color: color, fontSize: size == null ? null : size * factor);
+  }
+
+  return TextTheme(
+    displayLarge: one(t.displayLarge, g.displayLarge),
+    displayMedium: one(t.displayMedium, g.displayMedium),
+    displaySmall: one(t.displaySmall, g.displaySmall),
+    headlineLarge: one(t.headlineLarge, g.headlineLarge),
+    headlineMedium: one(t.headlineMedium, g.headlineMedium),
+    headlineSmall: one(t.headlineSmall, g.headlineSmall),
+    titleLarge: one(t.titleLarge, g.titleLarge),
+    titleMedium: one(t.titleMedium, g.titleMedium),
+    titleSmall: one(t.titleSmall, g.titleSmall),
+    bodyLarge: one(t.bodyLarge, g.bodyLarge),
+    bodyMedium: one(t.bodyMedium, g.bodyMedium),
+    bodySmall: one(t.bodySmall, g.bodySmall),
+    labelLarge: one(t.labelLarge, g.labelLarge),
+    labelMedium: one(t.labelMedium, g.labelMedium),
+    labelSmall: one(t.labelSmall, g.labelSmall),
+  );
+}
+
 ThemeData buildTheme(VoxStyle s) {
   final base = ThemeData(
     useMaterial3: true,
@@ -159,12 +189,9 @@ ThemeData buildTheme(VoxStyle s) {
     fontFamily: 'Segoe UI',
     visualDensity: VisualDensity.compact,
   );
-  // On Android the base text theme has no font sizes yet (they are added later), and scaling a missing size fails
-  // with "fontSizeFactor == 1.0". Start from the standard Material sizes when they are missing.
-  final sized = base.textTheme.bodyMedium?.fontSize == null ? Typography.englishLike2021.merge(base.textTheme) : base.textTheme;
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
-    textTheme: sized.apply(bodyColor: s.text, displayColor: s.text, fontSizeFactor: 0.94),
+    textTheme: _scaledText(base.textTheme, 0.94, s.text),
     iconTheme: IconThemeData(color: s.text),
     dialogTheme: DialogThemeData(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),

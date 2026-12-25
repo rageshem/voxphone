@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 
 import '../sip/models.dart';
 import '../theme/glass.dart';
@@ -54,6 +54,7 @@ class AppState extends ChangeNotifier {
   String sizeId = 'small';
   String ringtone = 'classic'; // 'off', a built-in id, or 'custom'
   String ringFile = '';
+  String ringName = ''; // the file name the user picked (the stored copy has a generated name)
   Uint8List? homeLogo; // null = the built-in logo
   bool sipLog = false; // troubleshooting log of the SIP messages, off by default
   bool previewing = false;
@@ -78,6 +79,7 @@ class AppState extends ChangeNotifier {
     sipLog = store.sipLog;
     ringtone = store.ringtone;
     ringFile = store.ringFile;
+    ringName = store.ringName;
     try {
       final b = store.homeLogo;
       homeLogo = b.isEmpty ? null : base64Decode(b);
@@ -118,6 +120,7 @@ class AppState extends ChangeNotifier {
       devices = await engine.audioDevices();
       await _applyAudio();
       await engine.setDnd(dnd);
+      await _pushRingPath();
       for (final a in accounts) {
         if (a.enabled) await _register(a);
       }
@@ -597,6 +600,14 @@ class AppState extends ChangeNotifier {
 
   Future<String> _ringPath() async => ringtone == 'custom' ? ringFile : await Ringtones.pathFor(ringtone);
 
+  /// Tells the native side which ringtone to use when a call arrives and no screen is open (app in the background).
+  Future<void> _pushRingPath() async {
+    try {
+      final p = ringtone == 'off' ? 'off' : await _ringPath();
+      await const MethodChannel('voxphone/sip').invokeMethod<void>('setRingPath', {'path': p});
+    } catch (_) {} // the Windows app and the UI preview have no native side for this
+  }
+
   /// Rings while a call is waiting to be answered (not in do-not-disturb, not when the ringtone is off).
   void _syncRing() {
     final want = ringtone != 'off' && !dnd && calls.any((c) => c.phase == CallPhase.incoming);
@@ -618,14 +629,15 @@ class AppState extends ChangeNotifier {
       return null;
     }
     if (ringtone == 'off') return null;
+    if (ringtone == 'custom' && ringFile.isEmpty) return 'Choose a ringtone file first.';
     try {
       await engine.ringStart(await _ringPath());
     } catch (_) {
-      return 'Could not play that ringtone. Check that the path is a local, uncompressed .wav file.';
+      return 'Could not play that ringtone. Choose another audio file.';
     }
     previewing = true;
     _previewTimer?.cancel();
-    _previewTimer = Timer(const Duration(seconds: 6), stopPreview);
+    _previewTimer = Timer(const Duration(seconds: 5), stopPreview);
     notifyListeners();
     return null;
   }
@@ -642,7 +654,32 @@ class AppState extends ChangeNotifier {
     stopPreview();
     ringtone = id;
     await store.setRingtone(id);
+    await _pushRingPath();
     notifyListeners();
+  }
+
+  /// Android: copies the file picked in the phone's file manager into the app's private folder and makes it the
+  /// ringtone. Returns an error text, or null when it worked.
+  Future<String?> setCustomRingtone(String sourcePath, String name) async {
+    stopPreview();
+    try {
+      final old = ringFile;
+      final dest = await Ringtones.importCustom(sourcePath);
+      ringFile = dest;
+      ringName = name;
+      ringtone = 'custom';
+      await store.setRingFile(dest);
+      await store.setRingName(name);
+      await store.setRingtone('custom');
+      if (old.isNotEmpty && old != dest) await Ringtones.deleteIfOwned(old);
+      await _pushRingPath();
+      notifyListeners();
+      return null;
+    } on FormatException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Could not use that file.';
+    }
   }
 
   Future<void> setRingFile(String path) async {

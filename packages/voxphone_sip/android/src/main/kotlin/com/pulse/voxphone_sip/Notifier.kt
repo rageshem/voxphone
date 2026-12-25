@@ -48,7 +48,7 @@ object Notifier {
         val quit = PendingIntent.getService(ctx, 2, Intent(ctx, CallService::class.java).setAction(CallService.ACTION_QUIT),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(ctx, CH_SERVICE)
-            .setSmallIcon(ctx.applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle("VOXPHONE")
             .setContentText(if (calls > 0) "On a call" else "Ready to receive calls")
             .setOngoing(true)
@@ -64,7 +64,7 @@ object Notifier {
             ensureChannels(ctx)
             val who = if (name.isNotEmpty()) name else uri.substringAfter("sip:").substringBefore(">").substringBefore(";")
             val n = NotificationCompat.Builder(ctx, CH_INCOMING)
-                .setSmallIcon(ctx.applicationInfo.icon)
+                .setSmallIcon(R.drawable.ic_stat_call)
                 .setContentTitle("Incoming call")
                 .setContentText(who)
                 .setCategory(NotificationCompat.CATEGORY_CALL)

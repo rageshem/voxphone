@@ -10,6 +10,8 @@ import '../state/app_state.dart';
 import '../state/ringtones.dart';
 import '../state/window_size.dart';
 import '../theme/glass.dart';
+import 'background_calls.dart';
+import 'ringtone_section.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -64,7 +66,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _section('Appearance', Icons.palette_outlined, _appearance(app)),
         _section('Accounts', Icons.badge_outlined, _accounts(app)),
         _section('Audio', Icons.headset_mic_outlined, _audio(app)),
-        _section('Ringtone', Icons.notifications_active_outlined, _ringtone(app)),
+        _section('Background calls', Icons.phone_callback_outlined, const BackgroundCalls()),
+        _section('Ringtone', Icons.notifications_active_outlined, const RingtoneSection()),
         _section('Codecs', Icons.graphic_eq_rounded, _codecs(app)),
         _section('Network & security', Icons.lock_outline_rounded, _network(app)),
         if (app.engine is MockSipEngine)

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodChannel;
+
 class RingtoneOption {
   const RingtoneOption(this.id, this.label);
   final String id;
@@ -20,13 +22,58 @@ class Ringtones {
 
   static const _rate = 16000;
 
+  static const _ch = MethodChannel('voxphone/sip');
+  static const _customExt = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'];
+  static const maxCustomBytes = 15 * 1024 * 1024;
+
+  /// The app's private, permanent folder for ringtones (Android: the app's files folder; Windows: %LOCALAPPDATA%).
+  static Future<Directory> _dir() async {
+    final sep = Platform.pathSeparator;
+    String? base;
+    try {
+      base = await _ch.invokeMethod<String>('appDir');
+    } catch (_) {}
+    if (base == null || base.isEmpty) {
+      final local = Platform.environment['LOCALAPPDATA'];
+      base = '${local ?? Directory.systemTemp.path}${sep}VOXPHONE';
+    }
+    final dir = Directory('$base${sep}ringtones');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Copies a file chosen in the phone's file picker into the app's private folder and returns the new path.
+  /// Throws a FormatException with a readable message when the file cannot be used.
+  static Future<String> importCustom(String source) async {
+    final dot = source.lastIndexOf('.');
+    final ext = dot < 0 ? '' : source.substring(dot + 1).toLowerCase();
+    if (!_customExt.contains(ext)) {
+      throw const FormatException('Choose an audio file: MP3, WAV, OGG, M4A, AAC or FLAC.');
+    }
+    final f = File(source);
+    if (!await f.exists()) throw const FormatException('Could not read that file.');
+    if (await f.length() > maxCustomBytes) {
+      throw const FormatException('That file is larger than 15 MB. Choose a shorter ringtone.');
+    }
+    final dir = await _dir();
+    final dest = File('${dir.path}${Platform.pathSeparator}custom-${DateTime.now().millisecondsSinceEpoch}.$ext');
+    await f.copy(dest.path);
+    return dest.path;
+  }
+
+  /// Deletes an earlier imported ringtone, but only a copy this app made itself (never a file the user owns).
+  static Future<void> deleteIfOwned(String path) async {
+    try {
+      final dir = await _dir();
+      final name = path.split(RegExp(r'[\\/]')).last;
+      if (path.startsWith(dir.path) && name.startsWith('custom-')) await File(path).delete();
+    } catch (_) {}
+  }
+
   static Future<String> pathFor(String id) async {
     final safe = options.any((o) => o.id == id) ? id : 'classic';
-    final sep = Platform.pathSeparator;
-    final base = Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path;
-    final dir = Directory('$base${sep}VOXPHONE${sep}ringtones');
-    await dir.create(recursive: true);
-    final f = File('${dir.path}$sep$safe-v1.wav');
+    final dir = await _dir();
+    final f = File('${dir.path}${Platform.pathSeparator}$safe-v1.wav');
     if (!await f.exists()) await f.writeAsBytes(_wav(safe), flush: true);
     return f.path;
   }

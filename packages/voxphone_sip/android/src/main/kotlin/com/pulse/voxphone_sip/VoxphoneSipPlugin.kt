@@ -80,6 +80,11 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "keyTone" -> run(result) { SipCore.keyTone(SipCore.s(a["digit"])); null }
             "dialTone" -> run(result) { SipCore.dialTone(SipCore.b(a["on"])); null }
             "setSpeaker" -> run(result) { SipCore.setSpeaker(SipCore.b(a["on"])); null }
+            "backgroundStatus" -> result.success(PermissionAsker.status())
+            "setRingPath" -> { SipCore.ringPath = SipCore.s(a["path"]); result.success(null) }
+            "appDir" -> result.success(SipCore.app.filesDir.absolutePath)
+            "batteryExempt" -> result.success(PermissionAsker.batteryExemption())
+            "notificationSettings" -> result.success(PermissionAsker.openNotificationSettings())
             else -> result.notImplemented()
         }
     }
@@ -91,6 +96,42 @@ object PermissionAsker {
 
     fun ask() {
         android.os.Handler(Looper.getMainLooper()).post { askNow() }     // the dialog must be started on the main thread
+    }
+
+    /** What the phone still has to allow so that calls ring while the app is closed or the screen is off. */
+    fun status(): Map<String, Boolean> {
+        val ctx = SipCore.app
+        val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        return mapOf(
+            "notifications" to androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
+            "battery" to pm.isIgnoringBatteryOptimizations(ctx.packageName),
+            "microphone" to (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED),
+        )
+    }
+
+    /** Asks Android to exempt the app from battery optimisation (the system shows its own confirmation). */
+    fun batteryExemption(): String {
+        val act = activity ?: return "no_screen"
+        val pm = act.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(act.packageName)) return "granted"
+        return try {
+            act.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:" + act.packageName)))
+            "asked"
+        } catch (_: Throwable) {
+            try { act.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); "list" }
+            catch (_: Throwable) { "error" }
+        }
+    }
+
+    fun openNotificationSettings(): Boolean {
+        val act = activity ?: return false
+        return try {
+            act.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, act.packageName))
+            true
+        } catch (_: Throwable) { false }
     }
 
     private fun askNow() {

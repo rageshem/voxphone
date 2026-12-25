@@ -2,6 +2,7 @@ package com.pulse.voxphone_sip
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import org.pjsip.pjsua2.AccountConfig
 import org.pjsip.pjsua2.Account
 import org.pjsip.pjsua2.AuthCredInfo
@@ -459,6 +460,80 @@ object SipCore {
             if (am.mode != want) am.mode = want
             if (!on && speaker) { speaker = false; am.isSpeakerphoneOn = false }
         } catch (_: Throwable) {}
+        if (on) takeAudioFocus() else dropAudioFocus()
+    }
+
+    // ---- a normal (mobile network) call arriving during a SIP call: hold the SIP call, resume it afterwards ----
+
+    private val autoHeld = HashSet<Int>()                    // worker thread only: calls WE put on hold for a mobile call
+    private var focusReq: Any? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ->
+                // Other apps (music, video) also take focus; only a real phone call switches the phone to call/ring mode.
+                mainHandler.postDelayed({ if (phoneCallActive()) worker.execute { onWorker { holdForPhoneCall() } } }, 400)
+            AudioManager.AUDIOFOCUS_GAIN ->
+                worker.execute { onWorker { resumeAfterPhoneCall() } }
+        }
+    }
+
+    private fun phoneCallActive(): Boolean = try {
+        val m = audioManager().mode
+        m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_RINGTONE
+    } catch (_: Throwable) { false }
+
+    private fun holdForPhoneCall() {
+        for (id in calls.keys.toList()) {
+            val c = calls[id] ?: continue
+            try {
+                var already = false
+                val m = c.info.media
+                for (k in 0 until m.size)
+                    if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD) already = true
+                if (!already) { hold(id, true); autoHeld.add(id) }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun resumeAfterPhoneCall() {
+        if (autoHeld.isEmpty()) return
+        setCommunicationMode(true)                           // the phone call reset the audio mode
+        for (id in autoHeld.toList()) {
+            if (calls.containsKey(id)) { try { hold(id, false) } catch (_: Throwable) {} }
+        }
+        autoHeld.clear()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun takeAudioFocus() {
+        try {
+            if (focusReq != null) return
+            val am = audioManager()
+            if (Build.VERSION.SDK_INT >= 26) {
+                val r = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setOnAudioFocusChangeListener(focusListener, mainHandler).build()
+                am.requestAudioFocus(r); focusReq = r
+            } else {
+                am.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN); focusReq = true
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @Suppress("DEPRECATION")
+    private fun dropAudioFocus() {
+        try {
+            val r = focusReq ?: return
+            focusReq = null
+            val am = audioManager()
+            if (Build.VERSION.SDK_INT >= 26 && r is android.media.AudioFocusRequest) am.abandonAudioFocusRequest(r)
+            else am.abandonAudioFocus(focusListener)
+            worker.execute { onWorker { autoHeld.clear() } }
+        } catch (_: Throwable) {}
     }
 
     @Suppress("DEPRECATION")
@@ -501,10 +576,22 @@ object SipCore {
         return out
     }
 
+    /** The chosen devices are only remembered here. Opening a device means the microphone is in use, so that
+     *  happens when a call starts (applyAudioDevices) and never while the app is idle in the background. */
+    @Volatile private var wantIn = -1
+    @Volatile private var wantOut = -1
+    @Volatile private var appliedIn = -2
+    @Volatile private var appliedOut = -2
+
     fun setAudioDevices(inp: Int, outp: Int) {
-        val mgr = ep!!.audDevManager()
-        if (inp >= 0) mgr.setCaptureDev(inp)
-        if (outp >= 0) mgr.setPlaybackDev(outp)
+        wantIn = inp; wantOut = outp
+        if (calls.isNotEmpty()) applyAudioDevices()
+    }
+
+    fun applyAudioDevices() {
+        val mgr = ep?.audDevManager() ?: return
+        if (wantIn >= 0 && wantIn != appliedIn) { mgr.setCaptureDev(wantIn); appliedIn = wantIn }
+        if (wantOut >= 0 && wantOut != appliedOut) { mgr.setPlaybackDev(wantOut); appliedOut = wantOut }
     }
 
     fun audioStatus(): Ev {
@@ -547,14 +634,19 @@ object SipCore {
 
     private var ringer: android.media.MediaPlayer? = null
 
+    /** The ringtone chosen in the app, used when a call arrives and no screen is open ('off' = silent). */
+    @Volatile var ringPath = ""
+
     @Synchronized fun ringStart(path: String) {
         ringStop()
+        val chosen = if (path.isNotEmpty()) path else ringPath
+        if (chosen == "off") return
         try {
             val mp = android.media.MediaPlayer()
             mp.setAudioAttributes(android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            val f = if (path.isNotEmpty()) java.io.File(path) else null
+            val f = if (chosen.isNotEmpty()) java.io.File(chosen) else null
             if (f != null && f.isFile && f.length() < 20_000_000) mp.setDataSource(f.absolutePath)
             else mp.setDataSource(app, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE))
             mp.isLooping = true
@@ -670,6 +762,7 @@ object SipCore {
         fun wireAudio() {
             try {
                 val ci = info
+                try { applyAudioDevices() } catch (_: Throwable) {}
                 val mgr = Endpoint.instance().audDevManager()
                 val m = ci.media
                 for (k in 0 until m.size) {

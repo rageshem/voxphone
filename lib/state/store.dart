@@ -82,6 +82,8 @@ class Store {
   Future<void> setRingtone(String v) => _prefs.setString('ringtone', v);
   String get ringFile => _prefs.getString('ringFile') ?? '';
   Future<void> setRingFile(String v) => _prefs.setString('ringFile', v);
+  String get ringName => _prefs.getString('ringName') ?? '';
+  Future<void> setRingName(String v) => _prefs.setString('ringName', v);
   String get styleId => _prefs.getString('style') ?? 'glass_dark';
   Future<void> setStyleId(String v) => _prefs.setString('style', v);
   String get stun => _prefs.getString('stun') ?? '';

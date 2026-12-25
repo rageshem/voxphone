@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 import androidx.core.content.ContextCompat
 
 /**
@@ -18,10 +20,40 @@ import androidx.core.content.ContextCompat
 class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var wake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+
+    /** Without these Android puts the CPU and the Wi-Fi to sleep and the PBX can no longer reach the phone. */
+    private fun acquireLocks() {
+        try {
+            if (wake == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voxphone:sip").apply { setReferenceCounted(false) }
+            }
+            wake?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Throwable) {}
+        try {
+            if (wifi == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifi = wm.createWifiLock(mode, "voxphone:sip").apply { setReferenceCounted(false) }
+            }
+            wifi?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Throwable) {}
+    }
+
+    private fun releaseLocks() {
+        try { wake?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+        try { wifi?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+        wake = null; wifi = null
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_QUIT) {
             SipCore.worker.execute { try { SipCore.onWorker { SipCore.shutdown() } } catch (_: Throwable) {} }
             running = false
+            releaseLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -36,6 +68,7 @@ class CallService : Service() {
             // Android refused (for example a start from the background): the app still works while it is visible.
             try { startForeground(Notifier.SERVICE_ID, n) ; running = true } catch (_: Throwable) { running = false; stopSelf() }
         }
+        if (running) acquireLocks()
         return START_STICKY
     }
 
@@ -52,7 +85,7 @@ class CallService : Service() {
         }
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() { running = false; releaseLocks(); super.onDestroy() }
 
     companion object {
         const val ACTION_QUIT = "com.pulse.voxphone_sip.QUIT"

@@ -24,7 +24,14 @@ if ($add) { $x = $x -replace '(<manifest[^>]*>\s*)', "`$1`n$add" }
 if ($x -notmatch 'android:showWhenLocked') { $x = $x -replace '(<activity\s)', '$1android:showWhenLocked="true" android:turnScreenOn="true" ' }
 # no unencrypted app data in backups (SIP passwords are kept in the Android Keystore, but history and settings are private too)
 if ($x -notmatch 'android:allowBackup') { $x = $x -replace '(<application\s)', '$1android:allowBackup="false" ' }
+# the name under the launcher icon
+$x = ([regex]'android:label="[^"]*"').Replace($x, 'android:label="Pulse Voxphone"', 1)
 Set-Content $m $x -Encoding UTF8
+
+# --- launcher icon: the VOXPHONE logo (prepared icon files in android_res/res replace Flutter's default icon)
+if (Test-Path 'android_res/res') { Copy-Item 'android_res/res/*' 'android/app/src/main/res/' -Recurse -Force; Write-Host 'VOXPHONE icon: copied android_res/res into the Android project' } else { Write-Host 'VOXPHONE icon: android_res/res NOT FOUND in the repository - the default Flutter icon will be used' }
+Write-Host ('VOXPHONE app name: ' + ([regex]::Match((Get-Content $m -Raw), 'android:label="[^"]*"').Value))
+
 
 # --- the SIP plugin needs Android 7 (API 24) or newer
 foreach ($g in 'android/app/build.gradle.kts', 'android/app/build.gradle') {
