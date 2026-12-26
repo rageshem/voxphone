@@ -354,9 +354,48 @@ class _CallViewState extends State<CallView> {
           ]),
       ]);
 
+  /// Back to a normal voice call: the video stream is removed, the audio goes on.
+  Future<void> _voiceOnly(AppState app, CallInfo c) async {
+    final err = await app.setVideo(c, false);
+    if (!mounted) return;
+    setState(() => _vidFull = true);
+    if (err != null) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(err)));
+  }
+
   Future<void> _addVideo(AppState app, CallInfo c) async {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Asking the other side for video...'), duration: Duration(seconds: 3)));
     final err = await app.setVideo(c, true);
-    if (err != null && mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(err)));
+    if (err != null) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(err)));
+      return;
+    }
+    // The video screen opens only when the other side accepts. If nothing happens, say so.
+    for (var i = 0; i < 8; i++) {
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (!mounted || c.video || !c.live) return;
+    }
+    if (!c.video && c.live) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(content: Text('The other side did not accept video. The call stays a voice call.')));
+      }
+      return;
+    }
+    // The PBX may accept video on this phone's side while the other phone cannot send any: no picture ever arrives.
+    // Wait a little, then go back to a voice call instead of leaving a black screen.
+    for (var i = 0; i < 24; i++) {
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (!mounted || !c.video || !c.live) return;
+      if (c.vidW > 0) return;
+    }
+    await app.setVideo(c, false);
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('No video came from the other side, so the call is back to voice only.')));
+    }
   }
 
   Widget _controls(AppState app, CallInfo c, bool inCall, double k) {
@@ -385,9 +424,10 @@ class _CallViewState extends State<CallView> {
         item(Icons.call_merge_rounded, 'Merge', inCall && app.otherLiveCall(c) != null ? () => _merge(app, c) : null),
     ];
     final row3 = [
-      if (c.video)
-        item(Icons.videocam_rounded, 'Video', inCall ? () => setState(() => _vidFull = true) : null)
-      else
+      if (c.video) ...[
+        item(Icons.videocam_rounded, 'Video', inCall ? () => setState(() => _vidFull = true) : null),
+        item(Icons.phone_in_talk_rounded, 'Voice only', inCall ? () => _voiceOnly(app, c) : null),
+      ] else
         item(Icons.videocam_outlined, 'Add video', inCall ? () => _addVideo(app, c) : null),
       item(app.speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded, 'Speaker', inCall ? () => app.toggleSpeaker() : null, on: app.speakerOn),
     ];

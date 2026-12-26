@@ -22,6 +22,7 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
         SipCore.app = binding.applicationContext
         Notifier.ensureChannels(binding.applicationContext)
         SipCore.flutterAttached = true
+        CrashReport.capture(binding.applicationContext)
         binding.platformViewRegistry.registerViewFactory("voxphone/video", VideoViewFactory())
         channel = MethodChannel(binding.binaryMessenger, "voxphone/sip")
         channel.setMethodCallHandler(this)
@@ -79,6 +80,8 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "setAudioDevices" -> run(result) { SipCore.setAudioDevices(SipCore.i(a["input"], -1), SipCore.i(a["output"], -1)); null }
             "refreshAudioDevices" -> run(result) { null }
             "audioStatus" -> run(result) { SipCore.audioStatus() }
+            "crashReport" -> { result.success(CrashReport.read(SipCore.app)) }
+            "clearCrashReport" -> { CrashReport.clear(SipCore.app); result.success(null) }
             "setDnd" -> { SipCore.dnd = SipCore.b(a["on"]); result.success(null) }
             "ringStart" -> if (SipCore.isRinging() && SipCore.hasIncoming()) result.success(null) else { SipCore.ringStart(SipCore.s(a["path"])); SipCore.ringPreview = SipCore.callCount() == 0; SipCore.ringPreviewAt = System.currentTimeMillis(); result.success(null) }
             "ringStop" -> { SipCore.ringStop(); Notifier.cancelIncoming(SipCore.app); result.success(null) }

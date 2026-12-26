@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../sip/models.dart';
 import '../sip/sip_engine.dart';
@@ -104,8 +105,55 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: const Icon(Icons.description_outlined, size: 18),
                 label: const Text('Open-source licences'),
               ),
+              TextButton.icon(
+                onPressed: _showCrashReport,
+                icon: const Icon(Icons.bug_report_outlined, size: 18),
+                label: const Text('Last crash report'),
+              ),
             ])),
       ])),
+    );
+  }
+
+  /// Shows what Android recorded about the last time the app stopped unexpectedly (nothing is sent anywhere).
+  Future<void> _showCrashReport() async {
+    String text = '';
+    try {
+      text = (await const MethodChannel('voxphone/sip').invokeMethod<String>('crashReport')) ?? '';
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Last crash report'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(text.isEmpty ? 'No crash has been recorded.' : text, style: const TextStyle(fontSize: 11)),
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Copied')));
+              },
+              child: const Text('Copy'),
+            ),
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await const MethodChannel('voxphone/sip').invokeMethod<void>('clearCrashReport');
+                } catch (_) {}
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Clear'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
     );
   }
 
