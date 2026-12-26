@@ -479,7 +479,7 @@ class _CallViewState extends State<CallView> {
         ),
       ),
     );
-    ctl.dispose();
+    Future.delayed(const Duration(milliseconds: 600), ctl.dispose); // the dialog is still fading out
   }
 }
 

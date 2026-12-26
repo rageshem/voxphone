@@ -4,7 +4,7 @@
 #   packages/voxphone_sip/android/src/main/java/org/pjsip/pjsua2/*.java
 # Needs: Android NDK (ANDROID_NDK_ROOT), SWIG 4.x, make, a C/C++ host compiler, curl, tar, file.
 # Options (environment): PJ_VERSION (default 2.16), PJ_SHA256 (checksum of the downloaded source archive, recommended),
-#   ABIS (default "arm64-v8a armeabi-v7a"), OPENSSL_DIR (a built OpenSSL for the same ABI: enables TLS), WORK (scratch folder).
+#   ABIS (default "arm64-v8a"; "arm64-v8a armeabi-v7a" also builds the 32-bit version), OPENSSL_DIR (a built OpenSSL for the same ABI: enables TLS), WORK (scratch folder).
 # Follows https://docs.pjsip.org/en/latest/get-started/android/build_instructions.html
 set -euo pipefail
 
@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(dirname "$HERE")"
 MAIN="$APP/packages/voxphone_sip/android/src/main"
 PJ_VERSION="${PJ_VERSION:-2.16}"
-ABIS="${ABIS:-arm64-v8a armeabi-v7a}"
+ABIS="${ABIS:-arm64-v8a}"              # 64-bit phones only (add armeabi-v7a here for old 32-bit phones)
 WORK="${WORK:-$APP/build/pjsip}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }

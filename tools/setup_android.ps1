@@ -85,6 +85,54 @@ subprojects { sub ->
   }
 }
 
+# --- signing: the same key for every build, so a new APK installs over the old app (no uninstall, data kept).
+# The key comes from GitHub Secrets (VOX_KEYSTORE_FILE and the passwords reach Gradle as environment variables).
+# Without a key the build falls back to Android's debug key, which differs on every machine and run.
+$g = 'android/app/build.gradle.kts'
+if (Test-Path $g) {
+  $t = Get-Content $g -Raw
+  if ($t -notmatch 'VOXPHONE signing') {
+    $sig = @'
+    // VOXPHONE signing: one fixed key for every build (see tools/setup_android.ps1)
+    signingConfigs {
+        create("voxphone") {
+            val ksFile = System.getenv("VOX_KEYSTORE_FILE")
+            if (!ksFile.isNullOrEmpty()) {
+                storeFile = file(ksFile)
+                storePassword = System.getenv("VOX_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VOX_KEY_ALIAS")
+                keyPassword = System.getenv("VOX_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (!System.getenv("VOX_KEYSTORE_FILE").isNullOrEmpty()) signingConfig = signingConfigs.getByName("voxphone")
+        }
+'@
+    $rx = [regex]'(?m)^\s*buildTypes\s*\{\s*\r?\n'
+    if ($rx.IsMatch($t)) { $t = $rx.Replace($t, ($sig + "`n"), 1); Set-Content $g $t -Encoding UTF8; Write-Host 'VOXPHONE signing: fixed key patched into app/build.gradle.kts' }
+    else { Write-Host 'VOXPHONE signing: buildTypes block not found - the debug key stays in use' }
+  }
+}
+
+# --- release build: faster and lighter than the debug build (debug builds run with extra checks that make the app slow and
+# show red framework-assertion screens). Code shrinking stays OFF: the SIP engine (PJSIP) is called from native code by name.
+$g = 'android/app/build.gradle.kts'
+if (Test-Path $g) {
+  $t = Get-Content $g -Raw
+  if ($t -notmatch 'VOXPHONE release') {
+    $rx = [regex]'(?m)^(\s*)release\s*\{\s*\r?\n'
+    if ($rx.IsMatch($t)) {
+      $t = $rx.Replace($t, "`$0`$1    // VOXPHONE release: no shrinking or renaming of the SIP engine classes`n`$1    isMinifyEnabled = false`n`$1    isShrinkResources = false`n", 1)
+      # with a signing key available (GitHub Secrets) the release build uses it too, otherwise Flutter's default key stays
+      $t = $t -replace 'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = if (!System.getenv("VOX_KEYSTORE_FILE").isNullOrEmpty()) signingConfigs.getByName("voxphone") else signingConfigs.getByName("debug")'
+      Set-Content $g $t -Encoding UTF8
+      Write-Host 'VOXPHONE release: shrinking off, signing hook added'
+    } else { Write-Host 'VOXPHONE release: release block not found - defaults stay' }
+  }
+}
+
 flutter pub get
 if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
 Write-Host 'Done.'

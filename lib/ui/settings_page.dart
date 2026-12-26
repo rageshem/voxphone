@@ -87,7 +87,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Image.asset('assets/logo.png', height: 52, filterQuality: FilterQuality.high),
               const SizedBox(height: 8),
               Text(
-                'Version 1.0 · SIP softphone for Windows.\nSIP engine: PJSIP (GPLv2 / commercial licence).',
+                'Pulse Voxphone ${const String.fromEnvironment('APP_VERSION', defaultValue: '1.1')} · SIP softphone with video.\nSIP engine: PJSIP (GPLv2 / commercial licence).',
                 style: TextStyle(color: P.muted, height: 1.5),
               ),
               const SizedBox(height: 8),
@@ -365,6 +365,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final exp = TextEditingController(text: '${a.expiry}');
     var transport = a.transport, srtp = a.srtp, dtmf = a.dtmf;
     var hide = true;
+    var closed = false;
     String? err;
 
     Widget field(TextEditingController c, String label, {bool obscure = false, Widget? suffix, TextInputType? kb}) => Padding(
@@ -439,13 +440,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   expiry: int.tryParse(exp.text.trim()) ?? 300,
                   enabled: a.enabled,
                 );
+                if (closed) return; // a second tap while the window fades out must not pop another screen
                 final problem = n.validate();
                 if (problem != null) {
                   set(() => err = problem);
                   return;
                 }
+                // Close the window FIRST, then save: saving rebuilds the whole app, and that must not happen while this
+                // window is still part of the screen.
+                closed = true;
+                Navigator.pop(ctx);
                 await app.saveAccount(n);
-                if (ctx.mounted) Navigator.pop(ctx);
               },
               child: const Text('Save'),
             ),
@@ -453,9 +458,13 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
-    for (final c in [name, disp, user, auth, pass, dom, proxy, exp]) {
-      c.dispose();
-    }
+    // The dialog is still fading out when showDialog returns: its text fields use these controllers until the
+    // close animation ends. Disposing them at once caused "TextEditingController was used after being disposed".
+    Future.delayed(const Duration(milliseconds: 600), () {
+      for (final c in [name, disp, user, auth, pass, dom, proxy, exp]) {
+        c.dispose();
+      }
+    });
   }
 
   // --------------------------------------------------------------------- audio

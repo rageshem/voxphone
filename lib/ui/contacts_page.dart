@@ -57,8 +57,10 @@ class _ContactsPageState extends State<ContactsPage> {
         ),
       ),
     );
-    name.dispose();
-    num.dispose();
+    Future.delayed(const Duration(milliseconds: 600), () {
+      name.dispose();
+      num.dispose();
+    }); // the dialog is still fading out
   }
 
   @override
