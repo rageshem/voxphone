@@ -35,7 +35,7 @@ cd "$SRC"
 cat > pjlib/include/pj/config_site.h <<'EOC'
 #define PJ_CONFIG_ANDROID 1
 #define PJSIP_DONT_SWITCH_TO_TCP 1      /* a request stays on the transport of its account (a hang-up must not get lost) */
-#define PJMEDIA_HAS_VIDEO 0
+#define PJMEDIA_HAS_VIDEO 1             /* video calls: H264 and VP8 from the phone's own MediaCodec, camera through Camera2 */
 #include <pj/config_site_sample.h>
 EOC
 
@@ -82,6 +82,11 @@ for ABI in $ABIS; do
   JAVA="$(find pjsip-apps/src/swig/java/android -type d -path '*org/pjsip/pjsua2' | head -1)"
   [ -n "$JAVA" ] || die "the pjsua2 Java classes were not produced"
   cp "$JAVA"/*.java "$MAIN/java/org/pjsip/pjsua2/"
+done
+# The Android camera classes that PJSIP calls from C (video capture). They must live in package org.pjsip of the app.
+mkdir -p "$MAIN/java/org/pjsip"
+for f in PjCamera PjCamera2 PjCameraInfo PjCameraInfo2; do
+  cp "$SRC/pjmedia/src/pjmedia-videodev/android/$f.java" "$MAIN/java/org/pjsip/" || die "$f.java not found in the PJSIP source"
 done
 echo "Done. Native libraries:"; find "$MAIN/jniLibs" -type f -exec ls -l {} \;
 echo "Java classes: $(ls "$MAIN/java/org/pjsip/pjsua2" | wc -l) files"

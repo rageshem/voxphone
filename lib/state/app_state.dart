@@ -54,6 +54,7 @@ class AppState extends ChangeNotifier {
   String sizeId = 'small';
   String ringtone = 'classic'; // 'off', a built-in id, or 'custom'
   String ringFile = '';
+  int videoQuality = 1; // 0 low, 1 standard, 2 HD
   String ringName = ''; // the file name the user picked (the stored copy has a generated name)
   Uint8List? homeLogo; // null = the built-in logo
   bool sipLog = false; // troubleshooting log of the SIP messages, off by default
@@ -80,6 +81,7 @@ class AppState extends ChangeNotifier {
     ringtone = store.ringtone;
     ringFile = store.ringFile;
     ringName = store.ringName;
+    videoQuality = store.videoQuality;
     try {
       final b = store.homeLogo;
       homeLogo = b.isEmpty ? null : base64Decode(b);
@@ -120,6 +122,9 @@ class AppState extends ChangeNotifier {
       devices = await engine.audioDevices();
       await _applyAudio();
       await engine.setDnd(dnd);
+      try {
+        await engine.setVideoQuality(videoQuality);
+      } catch (_) {}
       await _pushRingPath();
       for (final a in accounts) {
         if (a.enabled) await _register(a);
@@ -242,6 +247,9 @@ class AppState extends ChangeNotifier {
       case 'call':
         _onCall(e);
         break;
+      case 'video':
+        _onVideo(e);
+        break;
       case 'error':
         error = '${e['message']}';
         break;
@@ -256,12 +264,28 @@ class AppState extends ChangeNotifier {
     final known = contacts.where((c) => c.number == number);
     final name = known.isNotEmpty ? known.first.name : '${e['name'] ?? ''}';
     final c = CallInfo(engineId: id, accountId: accId, remote: number, name: name, incoming: true, phase: CallPhase.incoming);
+    c.wantVideo = e['video'] == true;
     calls.add(c);
     focused ??= id;
     lastIncomingAlert = c.title;
     if (autoAnswer && !calls.any((x) => x.live && x.engineId != id)) {
       answer(c);
     }
+  }
+
+  void _onVideo(Map<String, dynamic> e) {
+    final c = _find(e['call'] as int);
+    if (c == null) return;
+    final was = c.video;
+    c.video = e['active'] == true;
+    c.camOn = e['cam'] != false;
+    final w = e['w'], h = e['h'];
+    if (w is int && h is int && w > 0 && h > 0) {
+      c.vidW = w;
+      c.vidH = h;
+    }
+    // A video call is held in front of the face: use the loudspeaker.
+    if (c.video && !was && !speakerOn) toggleSpeaker();
   }
 
   void _onCall(Map<String, dynamic> e) {
@@ -295,6 +319,7 @@ class AppState extends ChangeNotifier {
         break;
       case 'ended':
         c.phase = CallPhase.ended;
+        c.video = false;
         c.endReason = '${e['code'] ?? ''} ${e['reason'] ?? ''}'.trim();
         break;
     }
@@ -348,7 +373,7 @@ class AppState extends ChangeNotifier {
   /// Returns an error message, or null when the call was started.
   /// A plain number goes through the active account. An address with a host goes through the
   /// registered account for that server, or directly (no registration) when no account matches.
-  Future<String?> dial(String input, {bool consult = false}) async {
+  Future<String?> dial(String input, {bool consult = false, bool video = false}) async {
     stopDialTone();
     final acc = activeAccount;
     final t = parseDial(input, acc?.domain);
@@ -391,7 +416,7 @@ class AppState extends ChangeNotifier {
     }
     final previous = focused;
     try {
-      final id = await engine.makeCall(engineAcc, t.uri);
+      final id = await engine.makeCall(engineAcc, t.uri, video: video);
       if (id < 0) return 'The call could not be started.';
       final number = _userPart(t.uri);
       final known = contacts.where((x) => x.number == number);
@@ -402,6 +427,7 @@ class AppState extends ChangeNotifier {
           name: known.isNotEmpty ? known.first.name : '',
           incoming: false,
           phase: CallPhase.dialing);
+      c.wantVideo = video;
       calls.add(c);
       focused = id;
       if (consult && previous != null) consultOf[previous] = id;
@@ -519,13 +545,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> answer(CallInfo c) async {
+  Future<void> answer(CallInfo c, {bool video = false}) async {
     for (final o in liveCalls) {
       // calls inside a running conference stay live, so a new caller can be added with Merge (same rule as dial())
       if (o.engineId != c.engineId && o.phase == CallPhase.active && !conf.contains(o.engineId)) await hold(o, true);
     }
     focused = c.engineId;
-    await engine.answer(c.engineId);
+    await engine.answer(c.engineId, video: video);
   }
 
   Future<void> hangup(CallInfo c) async {
@@ -536,6 +562,45 @@ class AppState extends ChangeNotifier {
   Future<void> hold(CallInfo c, bool on) async {
     await engine.hold(c.engineId, on);
     c.phase = on ? CallPhase.held : CallPhase.active;
+    notifyListeners();
+  }
+
+  /// Own camera on or off during a video call.
+  Future<void> toggleCamera(CallInfo c) async {
+    final on = !c.camOn;
+    c.camOn = on;
+    notifyListeners();
+    try {
+      await engine.setCamera(c.engineId, on);
+    } catch (_) {
+      c.camOn = !on;
+      notifyListeners();
+    }
+  }
+
+  /// Front camera / back camera.
+  Future<void> flipCamera(CallInfo c) async {
+    try {
+      await engine.switchCamera(c.engineId);
+    } catch (_) {}
+  }
+
+  /// Adds video to an audio call (or removes it). Returns an error text, or null.
+  Future<String?> setVideo(CallInfo c, bool on) async {
+    try {
+      await engine.addVideo(c.engineId, on);
+      return null;
+    } catch (e) {
+      return e is PlatformException ? (e.message ?? e.code) : '$e';
+    }
+  }
+
+  Future<void> setVideoQuality(int level) async {
+    videoQuality = level.clamp(0, 2);
+    await store.setVideoQuality(videoQuality);
+    try {
+      await engine.setVideoQuality(videoQuality);
+    } catch (_) {}
     notifyListeners();
   }
 

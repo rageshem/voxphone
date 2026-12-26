@@ -22,6 +22,7 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
         SipCore.app = binding.applicationContext
         Notifier.ensureChannels(binding.applicationContext)
         SipCore.flutterAttached = true
+        binding.platformViewRegistry.registerViewFactory("voxphone/video", VideoViewFactory())
         channel = MethodChannel(binding.binaryMessenger, "voxphone/sip")
         channel.setMethodCallHandler(this)
     }
@@ -59,8 +60,12 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "addAccount" -> run(result) { SipCore.addAccount(a) }
             "removeAccount" -> run(result) { SipCore.removeAccount(SipCore.i(a["id"])); null }
             "setRegistration" -> run(result) { SipCore.setRegistration(SipCore.i(a["id"]), SipCore.b(a["on"])); null }
-            "makeCall" -> run(result) { SipCore.makeCall(SipCore.i(a["acc"]), SipCore.s(a["uri"])) }
-            "answer" -> run(result) { SipCore.answer(SipCore.i(a["call"])); null }
+            "makeCall" -> run(result) { SipCore.makeCall(SipCore.i(a["acc"]), SipCore.s(a["uri"]), SipCore.b(a["video"])) }
+            "answer" -> run(result) { SipCore.answer(SipCore.i(a["call"]), SipCore.b(a["video"])); null }
+            "setVideoQuality" -> run(result) { SipCore.setVideoQuality(SipCore.i(a["level"], 1)); null }
+            "setCamera" -> run(result) { SipCore.setCamera(SipCore.i(a["call"]), SipCore.b(a["on"])); null }
+            "switchCamera" -> run(result) { SipCore.switchCamera(SipCore.i(a["call"])); null }
+            "addVideo" -> run(result) { SipCore.addVideo(SipCore.i(a["call"]), SipCore.b(a["on"])); null }
             "hangup" -> run(result) { SipCore.hangup(SipCore.i(a["call"]), SipCore.i(a["code"], 603)); null }
             "hold" -> run(result) { SipCore.hold(SipCore.i(a["call"]), SipCore.b(a["on"])); null }
             "mute" -> run(result) { SipCore.mute(SipCore.i(a["call"]), SipCore.b(a["on"])); null }
@@ -75,7 +80,7 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "refreshAudioDevices" -> run(result) { null }
             "audioStatus" -> run(result) { SipCore.audioStatus() }
             "setDnd" -> { SipCore.dnd = SipCore.b(a["on"]); result.success(null) }
-            "ringStart" -> { SipCore.ringStart(SipCore.s(a["path"])); result.success(null) }
+            "ringStart" -> { SipCore.ringStart(SipCore.s(a["path"])); SipCore.ringPreview = SipCore.callCount() == 0; SipCore.ringPreviewAt = System.currentTimeMillis(); result.success(null) }
             "ringStop" -> { SipCore.ringStop(); Notifier.cancelIncoming(SipCore.app); result.success(null) }
             "keyTone" -> run(result) { SipCore.keyTone(SipCore.s(a["digit"])); null }
             "dialTone" -> run(result) { SipCore.dialTone(SipCore.b(a["on"])); null }
@@ -96,6 +101,13 @@ object PermissionAsker {
 
     fun ask() {
         android.os.Handler(Looper.getMainLooper()).post { askNow() }     // the dialog must be started on the main thread
+    }
+
+    fun askCamera() {
+        android.os.Handler(Looper.getMainLooper()).post {
+            val act = activity ?: return@post
+            androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.CAMERA), 4712)
+        }
     }
 
     /** What the phone still has to allow so that calls ring while the app is closed or the screen is off. */

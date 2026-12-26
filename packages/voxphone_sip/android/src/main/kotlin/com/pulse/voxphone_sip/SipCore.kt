@@ -10,6 +10,13 @@ import org.pjsip.pjsua2.Call
 import org.pjsip.pjsua2.CallOpParam
 import org.pjsip.pjsua2.CallSendDtmfParam
 import org.pjsip.pjsua2.AudioMedia
+import org.pjsip.pjsua2.CallVidSetStreamParam
+import org.pjsip.pjsua2.VideoPreview
+import org.pjsip.pjsua2.VideoPreviewOpParam
+import org.pjsip.pjsua2.VideoWindow
+import org.pjsip.pjsua2.VideoWindowHandle
+import org.pjsip.pjsua2.pjmedia_dir
+import org.pjsip.pjsua2.pjsua_call_vid_strm_op
 import org.pjsip.pjsua2.Endpoint
 import org.pjsip.pjsua2.EpConfig
 import org.pjsip.pjsua2.OnCallMediaStateParam
@@ -157,6 +164,7 @@ object SipCore {
             ec.medConfig.ecTailLen = 200                     // echo cancellation
             val stun = s(a["stun"])
             if (stun.isNotEmpty() && safeHost(stun)) ec.uaConfig.stunServer.add(stun)
+            try { org.pjsip.PjCameraInfo2.SetCameraManager(app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager) } catch (_: Throwable) {}
             e.libInit(ec)
             val port = i(a["port"]).coerceIn(0, 65535)
             val tc = TransportConfig()
@@ -173,6 +181,7 @@ object SipCore {
                 // PJSIP built without TLS (no OpenSSL): TLS accounts will fail to register.
             }
             e.libStart()
+            try { setupVideoCodecs(e) } catch (_: Throwable) {}
             threadReady = false
             worker.scheduleWithFixedDelay({ try { onWorker { housekeeping() } } catch (_: Throwable) {} }, 1, 1, TimeUnit.SECONDS)
         } catch (t: Throwable) {
@@ -251,7 +260,7 @@ object SipCore {
         ac.regConfig.retryIntervalSec = 30
         ac.sipConfig.authCreds.add(AuthCredInfo("digest", "*", auth, 0, password))
         if (proxy.isNotEmpty()) ac.sipConfig.proxies.add("sip:$proxy;lr" + transportParam(transport))
-        ac.natConfig.udpKaIntervalSec = 15
+        ac.natConfig.udpKaIntervalSec = 25
         ac.mediaConfig.srtpUse = when (srtp) {
             "mandatory" -> pjmedia_srtp_use.PJMEDIA_SRTP_MANDATORY
             "optional" -> pjmedia_srtp_use.PJMEDIA_SRTP_OPTIONAL
@@ -277,13 +286,16 @@ object SipCore {
 
     // ------------------------------------------------------------------------------------------- calls
 
-    fun makeCall(accId: Int, uri: String): Int {
+    fun makeCall(accId: Int, uri: String, video: Boolean = false): Int {
         val acc = accs[accId] ?: throw IllegalArgumentException("unknown account")
         if (!safeUri(uri)) throw IllegalArgumentException("invalid destination")
         needMic()
+        if (video) needCamera()
         setCommunicationMode(true)
         val call = VCall(acc, -1)                              // -1 = PJSUA_INVALID_ID: a new outgoing call
         val p = CallOpParam(true)
+        p.opt.audioCount = 1L
+        p.opt.videoCount = if (video) 1L else 0L               // an audio call must not offer video
         call.makeCall(uri, p)
         val id = call.info.id
         calls[id] = call
@@ -307,6 +319,7 @@ object SipCore {
         val name = displayNameOf(ci.remoteUri)
         val e = Ev()
         e["type"] = "incoming"; e["call"] = callId; e["acc"] = acc.uid; e["uri"] = ci.remoteUri; e["name"] = name
+        e["video"] = ci.remVideoCount > 0
         push(e)
         setCommunicationMode(true)
         Notifier.incoming(app, callId, name, ci.remoteUri)
@@ -316,10 +329,13 @@ object SipCore {
 
     fun call(id: Int): VCall = calls[id] ?: throw IllegalArgumentException("The call no longer exists.")
 
-    fun answer(id: Int) {
+    fun answer(id: Int, video: Boolean = false) {
         needMic()
+        if (video) needCamera()
         val p = CallOpParam()
         p.statusCode = pjsip_status_code.PJSIP_SC_OK
+        p.opt.audioCount = 1L
+        p.opt.videoCount = if (video) 1L else 0L
         call(id).answer(p)
         ringStop()
         Notifier.cancelIncoming(app)
@@ -337,6 +353,7 @@ object SipCore {
     fun hold(id: Int, on: Boolean) {
         val c = call(id)
         val p = CallOpParam(true)
+        p.opt.audioCount = 1L; p.opt.videoCount = if (c.videoMedIdx() >= 0) 1L else 0L   // a re-INVITE must not add or drop video
         if (on) c.setHold(p) else { p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.toLong(); c.reinvite(p) }
     }
 
@@ -360,7 +377,7 @@ object SipCore {
                 var held = false
                 val m = c.info.media
                 for (k in 0 until m.size) if (m[k].type == pjmedia_type.PJMEDIA_TYPE_AUDIO && m[k].status == pjsua_call_media_status.PJSUA_CALL_MEDIA_LOCAL_HOLD) held = true
-                if (held) { val p = CallOpParam(true); p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.toLong(); c.reinvite(p) }
+                if (held) { val p = CallOpParam(true); p.opt.audioCount = 1L; p.opt.videoCount = if (c.videoMedIdx() >= 0) 1L else 0L; p.opt.flag = pjsua_call_flag.PJSUA_CALL_UNHOLD.toLong(); c.reinvite(p) }
             }
             ca.wireAudio(); cb.wireAudio()
         } else {
@@ -384,6 +401,7 @@ object SipCore {
     /** Once a second on the worker thread: frees finished calls, ends calls whose audio vanished, tidies the audio mode. */
     private fun housekeeping() {
         val now = System.currentTimeMillis()
+        try { videoTick() } catch (_: Throwable) {}
         val free = ArrayList<VCall>()
         synchronized(dead) {
             val it = dead.iterator()
@@ -434,7 +452,11 @@ object SipCore {
             }
         }
         val live = calls.size
-        if (live == 0) { setCommunicationMode(false); ringStop() }
+        if (live == 0) {
+            setCommunicationMode(false)
+            // A ringtone preview from Settings has no call behind it: leave it to the app's own timer (safety stop after 12 s).
+            if (!ringPreview || System.currentTimeMillis() - ringPreviewAt > 12000) ringStop()
+        }
     }
 
     fun pushEnded(id: Int, code: Int, reason: String) {
@@ -540,6 +562,147 @@ object SipCore {
     fun setSpeaker(on: Boolean) {
         speaker = on
         audioManager().isSpeakerphoneOn = on
+    }
+
+
+    // ------------------------------------------------------------------------------------------- video
+
+    private fun needCamera() {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.CAMERA)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            PermissionAsker.askCamera()
+            throw IllegalStateException("The camera permission is needed for video calls. Allow it, then try again.")
+        }
+    }
+
+    fun cameraAllowed(): Boolean = androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.CAMERA) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** True while a call has video: the service then also declares that it uses the camera. */
+    fun hasVideoCall(): Boolean = calls.values.any { it.videoActive }
+
+    /** Picture size sent: 0 = 320x240, 1 = 640x480, 2 = 1280x720. Takes effect for the next video call. */
+    @Volatile private var videoLevel = 1
+
+    fun setVideoQuality(level: Int) {
+        videoLevel = level.coerceIn(0, 2)
+        ep?.let { applyVideoQuality(it) }
+    }
+
+    /** Only the two video codecs the app offers: H264 first, VP8 second. Everything else is switched off. */
+    private fun setupVideoCodecs(e: Endpoint) {
+        val v = e.videoCodecEnum2()
+        for (k in 0 until v.size) {
+            val id = v[k].codecId
+            val pr = when {
+                id.startsWith("H264", true) -> 200
+                id.startsWith("VP8", true) -> 150
+                else -> 0
+            }
+            try { e.videoCodecSetPriority(id, sv(pr)) } catch (_: Throwable) {}
+        }
+        applyVideoQuality(e)
+    }
+
+    private fun applyVideoQuality(e: Endpoint) {
+        val w: Long; val h: Long; val fps: Int; val avg: Long; val max: Long
+        when (videoLevel) {
+            0 -> { w = 320L; h = 240L; fps = 15; avg = 300000L; max = 450000L }
+            2 -> { w = 1280L; h = 720L; fps = 24; avg = 1500000L; max = 2000000L }
+            else -> { w = 640L; h = 480L; fps = 20; avg = 700000L; max = 1000000L }
+        }
+        val v = e.videoCodecEnum2()
+        for (k in 0 until v.size) {
+            val id = v[k].codecId
+            if (!id.startsWith("H264", true) && !id.startsWith("VP8", true)) continue
+            try {
+                val p = e.getVideoCodecParam(id)
+                p.encFmt.width = w; p.encFmt.height = h
+                p.encFmt.fpsNum = fps; p.encFmt.fpsDenum = 1
+                p.encFmt.avgBps = avg; p.encFmt.maxBps = max
+                e.setVideoCodecParam(id, p)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /** Puts the video of the visible call onto the screen surfaces (or takes it away when the screen is gone). */
+    fun attachVideo() {
+        val r = VideoCore.remote(); val l = VideoCore.local()
+        val shown = calls.values.firstOrNull { it.videoActive }
+        for (c in calls.values) c.applySurfaces(if (c === shown) r else null, if (c === shown) l else null)
+    }
+
+    private var lastOrient = -1
+    private var lastOrientDev = -2
+
+    @Suppress("DEPRECATION")
+    private fun applyCaptureOrient(capDev: Int) {
+        if (capDev < 0) return
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val o = when (wm.defaultDisplay.rotation) {
+            android.view.Surface.ROTATION_0 -> org.pjsip.pjsua2.pjmedia_orient.PJMEDIA_ORIENT_ROTATE_270DEG
+            android.view.Surface.ROTATION_90 -> org.pjsip.pjsua2.pjmedia_orient.PJMEDIA_ORIENT_NATURAL
+            android.view.Surface.ROTATION_180 -> org.pjsip.pjsua2.pjmedia_orient.PJMEDIA_ORIENT_ROTATE_90DEG
+            else -> org.pjsip.pjsua2.pjmedia_orient.PJMEDIA_ORIENT_ROTATE_180DEG
+        }
+        if (o == lastOrient && capDev == lastOrientDev) return
+        ep?.vidDevManager()?.setCaptureOrient(capDev, o, true)
+        lastOrient = o; lastOrientDev = capDev
+    }
+
+    /** Once a second while video runs: keeps the picture upright and tells the screen when the picture size changes. */
+    private fun videoTick() {
+        for (c in calls.values) {
+            if (!c.videoActive) continue
+            try { applyCaptureOrient(c.capDev) } catch (_: Throwable) {}
+            c.checkVideoSize()
+        }
+    }
+
+    fun setCamera(id: Int, on: Boolean) {
+        val c = call(id)
+        val idx = c.videoMedIdx()
+        if (idx < 0) return
+        val prm = CallVidSetStreamParam()
+        prm.medIdx = idx
+        c.vidSetStream(if (on) pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_START_TRANSMIT else pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_STOP_TRANSMIT, prm)
+        c.camOn = on
+        c.pushVideo()
+    }
+
+    /** Front camera <-> back camera. */
+    fun switchCamera(id: Int) {
+        val c = call(id)
+        val idx = c.videoMedIdx()
+        if (idx < 0) return
+        val devs = ep!!.vidDevManager().enumDev2()
+        val caps = ArrayList<Int>()
+        for (k in 0 until devs.size) if ((devs[k].dir and org.pjsip.pjsua2.pjmedia_dir.PJMEDIA_DIR_CAPTURE) != 0) caps.add(devs[k].id)
+        if (caps.size < 2) return
+        val cur = caps.indexOf(c.capDev)
+        val next = caps[(cur + 1) % caps.size]
+        val prm = CallVidSetStreamParam()
+        prm.medIdx = idx
+        prm.capDev = next
+        c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_CHANGE_CAP_DEV, prm)
+        c.updateVideo()
+        attachVideo()
+    }
+
+    /** Adds video to an audio call, or removes it again. */
+    fun addVideo(id: Int, on: Boolean) {
+        val c = call(id)
+        val idx = c.videoMedIdx()
+        val prm = CallVidSetStreamParam()
+        if (on) {
+            needCamera()
+            prm.dir = org.pjsip.pjsua2.pjmedia_dir.PJMEDIA_DIR_ENCODING_DECODING
+            if (idx >= 0) { prm.medIdx = idx; c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_CHANGE_DIR, prm) }
+            else { prm.medIdx = -1; c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_ADD, prm) }
+        } else if (idx >= 0) {
+            prm.medIdx = idx
+            c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_REMOVE, prm)
+        }
     }
 
     private fun needMic() {
@@ -655,7 +818,11 @@ object SipCore {
         } catch (_: Throwable) { ringer = null }
     }
 
+    @Volatile var ringPreview = false
+    @Volatile var ringPreviewAt = 0L
+
     @Synchronized fun ringStop() {
+        ringPreview = false
         try { ringer?.stop() } catch (_: Throwable) {}
         try { ringer?.release() } catch (_: Throwable) {}
         ringer = null
@@ -684,6 +851,101 @@ object SipCore {
         @Volatile var endedSent = false
         @Volatile var remoteHeld = false
         @Volatile var incomingPending = false
+
+        // ---- video ----
+        @Volatile var videoActive = false
+        @Volatile var camOn = true
+        @Volatile var capDev = -1
+        private var vidWin: VideoWindow? = null
+        private var vidWinId = -2
+        private var vidPrev: VideoPreview? = null
+        private var shownRemote: android.view.Surface? = null
+        private var shownLocal: android.view.Surface? = null
+        private var lastW = 0
+        private var lastH = 0
+
+        fun videoMedIdx(): Int {
+            val m = info.media
+            for (k in 0 until m.size) if (m[k].type == pjmedia_type.PJMEDIA_TYPE_VIDEO) return k
+            return -1
+        }
+
+        @Synchronized fun dropVideo() {
+            try { vidPrev?.stop() } catch (_: Throwable) {}
+            try { vidPrev?.delete() } catch (_: Throwable) {}
+            vidPrev = null; vidWin = null; vidWinId = -2; shownRemote = null; shownLocal = null
+            val was = videoActive
+            videoActive = false; lastW = 0; lastH = 0
+            if (was) pushVideo()
+        }
+
+        /** Looks at the media of this call and (re)starts what the video needs: the picture of the other person and the self view. */
+        @Synchronized fun updateVideo() {
+            val m = info.media
+            var active = false
+            var win = org.pjsip.pjsua2.pjsua2.INVALID_ID
+            var cap = -1
+            var sending = false
+            for (k in 0 until m.size) {
+                val cmi = m[k]
+                if (cmi.type != pjmedia_type.PJMEDIA_TYPE_VIDEO || cmi.status != pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) continue
+                active = true
+                win = cmi.videoIncomingWindowId
+                cap = cmi.videoCapDev
+                sending = (cmi.dir and pjmedia_dir.PJMEDIA_DIR_ENCODING) != 0
+            }
+            if (!active) { if (videoActive) dropVideo(); return }
+            // The self view is started again every time: the camera may have been switched.
+            try { vidPrev?.stop() } catch (_: Throwable) {}
+            try { vidPrev?.delete() } catch (_: Throwable) {}
+            vidPrev = null; shownLocal = null
+            if (win != org.pjsip.pjsua2.pjsua2.INVALID_ID && win != vidWinId) { vidWin = VideoWindow(win); vidWinId = win; shownRemote = null }
+            capDev = cap
+            if (sending && cap >= 0) {
+                try {
+                    val pv = VideoPreview(cap)
+                    pv.start(VideoPreviewOpParam())
+                    vidPrev = pv
+                } catch (_: Throwable) { vidPrev = null }
+            }
+            val first = !videoActive
+            videoActive = true
+            if (first) camOn = true
+            pushVideo()
+        }
+
+        @Synchronized fun applySurfaces(r: android.view.Surface?, l: android.view.Surface?) {
+            val w = vidWin
+            if (w != null && r !== shownRemote) {
+                try { val wh = VideoWindowHandle(); wh.handle.setWindow(r); w.setWindow(wh); shownRemote = r } catch (_: Throwable) {}
+            }
+            val p = vidPrev
+            if (p != null && l !== shownLocal) {
+                try { val wh = VideoWindowHandle(); wh.handle.setWindow(l); p.videoWindow.setWindow(wh); shownLocal = l } catch (_: Throwable) {}
+            }
+        }
+
+        private fun remoteSize(): Pair<Int, Int> = try {
+            val s = vidWin?.info?.size
+            if (s == null) Pair(0, 0) else Pair(s.w.toInt(), s.h.toInt())
+        } catch (_: Throwable) { Pair(0, 0) }
+
+        @Synchronized fun checkVideoSize() {
+            if (!videoActive) return
+            val (w, h) = remoteSize()
+            if (w > 0 && h > 0 && (w != lastW || h != lastH)) pushVideo()
+        }
+
+        fun pushVideo() {
+            if (silent) return
+            val (w, h) = remoteSize()
+            if (w > 0) lastW = w
+            if (h > 0) lastH = h
+            val e = Ev(); e["type"] = "video"; e["call"] = id; e["active"] = videoActive; e["cam"] = camOn
+            e["w"] = lastW; e["h"] = lastH
+            push(e)
+            CallService.refresh(app)
+        }
         private var tone: ToneGenerator? = null
         private var ringback: ToneGenerator? = null
 
@@ -730,6 +992,7 @@ object SipCore {
                 push(e)
             }
             if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED) {
+                try { dropVideo() } catch (_: Throwable) {}
                 for (peer in confPeers.toList()) calls[peer]?.confPeers?.remove(ci.id)
                 confPeers.clear()
                 markDead(ci.id)
@@ -739,6 +1002,7 @@ object SipCore {
 
         override fun onCallMediaState(prm: OnCallMediaStateParam) {
             wireAudio()
+            try { updateVideo(); attachVideo() } catch (_: Throwable) {}
             try {
                 val ci = info
                 var held = false

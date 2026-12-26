@@ -61,8 +61,10 @@ class CallService : Service() {
         val n = Notifier.service(this, SipCore.callCount())
         val mic = SipCore.callCount() > 0 && ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+        val cam = SipCore.hasVideoCall() && ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
         try {
-            promote(n, mic)
+            promote(n, mic, cam)
             running = true
         } catch (_: Throwable) {
             // Android refused (for example a start from the background): the app still works while it is visible.
@@ -72,10 +74,11 @@ class CallService : Service() {
         return START_STICKY
     }
 
-    private fun promote(n: Notification, mic: Boolean) {
+    private fun promote(n: Notification, mic: Boolean, cam: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 34) {
             var t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (mic) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (cam) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             try { startForeground(Notifier.SERVICE_ID, n, t) }
             catch (_: Throwable) { startForeground(Notifier.SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
         } else if (Build.VERSION.SDK_INT >= 29) {

@@ -113,9 +113,9 @@ class _DialerPageState extends State<DialerPage> {
     setState(() {});
   }
 
-  Future<void> _call() async {
+  Future<void> _call({bool video = false}) async {
     final app = AppScope.of(context);
-    final err = await app.dial(_ctl.text);
+    final err = await app.dial(_ctl.text, video: video);
     if (!mounted) return;
     setState(() => _msg = err);
     if (err == null) {
@@ -235,7 +235,13 @@ class _DialerPageState extends State<DialerPage> {
                 tooltip: 'Call',
                 onTap: _ctl.text.trim().isEmpty ? null : _call,
               ),
-              const SizedBox(width: 70),
+              const SizedBox(width: 22),
+              GlassButton(
+                size: 48,
+                icon: Icons.videocam_rounded,
+                tooltip: 'Video call',
+                onTap: _ctl.text.trim().isEmpty ? null : () => _call(video: true),
+              ),
             ]),
           ]),
           ),

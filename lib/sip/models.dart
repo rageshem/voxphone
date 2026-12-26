@@ -89,6 +89,10 @@ class CallInfo {
   DateTime? connected;
   bool muted = false;
   bool remoteHeld = false; // the other party put the call on hold
+  bool wantVideo = false; // incoming: the caller offers video / outgoing: started as a video call
+  bool video = false; // a video stream is running
+  bool camOn = true; // the own camera is sending
+  int vidW = 0, vidH = 0; // size of the picture received
   String dtmfSent = '';
   String? endReason;
 

@@ -68,6 +68,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _section('Audio', Icons.headset_mic_outlined, _audio(app)),
         _section('Background calls', Icons.phone_callback_outlined, const BackgroundCalls()),
         _section('Ringtone', Icons.notifications_active_outlined, const RingtoneSection()),
+        _section('Video', Icons.videocam_outlined, _video(app)),
         _section('Codecs', Icons.graphic_eq_rounded, _codecs(app)),
         _section('Network & security', Icons.lock_outline_rounded, _network(app)),
         if (app.engine is MockSipEngine)
@@ -521,6 +522,24 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: app.setDnd),
     ]);
   }
+
+  // ------------------------------------------------------------------ video
+  Widget _video(AppState app) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        DropdownButtonFormField<int>(
+          value: app.videoQuality.clamp(0, 2),
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Video quality (picture you send)'),
+          items: const [
+            DropdownMenuItem(value: 0, child: Text('Low · 320×240 (saves data)')),
+            DropdownMenuItem(value: 1, child: Text('Standard · 640×480 (VGA)')),
+            DropdownMenuItem(value: 2, child: Text('HD · 1280×720 (needs a good connection)')),
+          ],
+          onChanged: (v) => v == null ? null : app.setVideoQuality(v),
+        ),
+        const SizedBox(height: 6),
+        Text('Codecs: H264, then VP8. A change applies from the next video call.', style: TextStyle(fontSize: 12, color: P.muted)),
+        const SizedBox(height: 10),
+      ]);
 
   // ------------------------------------------------------------------ ringtone
   Widget _ringtone(AppState app) {

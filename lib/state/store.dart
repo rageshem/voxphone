@@ -83,6 +83,8 @@ class Store {
   String get ringFile => _prefs.getString('ringFile') ?? '';
   Future<void> setRingFile(String v) => _prefs.setString('ringFile', v);
   String get ringName => _prefs.getString('ringName') ?? '';
+  int get videoQuality => _prefs.getInt('videoQuality') ?? 1; // 0 low, 1 standard (VGA), 2 HD (720p)
+  Future<void> setVideoQuality(int v) => _prefs.setInt('videoQuality', v);
   Future<void> setRingName(String v) => _prefs.setString('ringName', v);
   String get styleId => _prefs.getString('style') ?? 'glass_dark';
   Future<void> setStyleId(String v) => _prefs.setString('style', v);

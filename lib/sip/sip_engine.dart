@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart';
 
 import 'package:flutter/services.dart';
 
@@ -18,8 +19,12 @@ abstract class SipEngine {
   Future<int> addAccount(Map<String, dynamic> acc);
   Future<void> removeAccount(int id);
   Future<void> setRegistration(int id, bool on);
-  Future<int> makeCall(int accId, String uri);
-  Future<void> answer(int callId);
+  Future<int> makeCall(int accId, String uri, {bool video = false});
+  Future<void> answer(int callId, {bool video = false});
+  /// Video calls (Android): own camera on or off, front or back camera, adding or removing video during a call.
+  Future<void> setCamera(int callId, bool on);
+  Future<void> switchCamera(int callId);
+  Future<void> addVideo(int callId, bool on);
   Future<void> hangup(int callId, {int code = 603});
   Future<void> hold(int callId, bool on);
   Future<void> mute(int callId, bool on);
@@ -36,6 +41,8 @@ abstract class SipEngine {
   Future<void> dialTone(bool on);
   Future<Map<String, dynamic>> audioStatus();
   Future<void> setDnd(bool on);
+  /// Video picture size sent: 0 = 320x240, 1 = 640x480, 2 = 1280x720 (used by the next video call).
+  Future<void> setVideoQuality(int level);
   Future<void> ringStart(String path);
   Future<void> ringStop();
   /// Loudspeaker on/off (Android; ignored elsewhere).
@@ -44,7 +51,7 @@ abstract class SipEngine {
 
 /// Talks to the C++ plugin in packages/voxphone_sip (PJSIP / pjsua2).
 /// Native callbacks run on PJSIP threads, so the plugin queues events and Dart polls them.
-class NativeSipEngine implements SipEngine {
+class NativeSipEngine with WidgetsBindingObserver implements SipEngine {
   static const _ch = MethodChannel('voxphone/sip');
   final _ctl = StreamController<Map<String, dynamic>>.broadcast();
   Timer? _poll;
@@ -58,24 +65,47 @@ class NativeSipEngine implements SipEngine {
   @override
   Future<void> init(Map<String, dynamic> cfg) async {
     await _call('init', cfg);
-    _poll = Timer.periodic(const Duration(milliseconds: 100), (_) async {
-      if (_polling) return;
-      _polling = true;
-      try {
-        final list = await _call<List<dynamic>>('poll') ?? const [];
-        for (final e in list) {
-          _ctl.add(Map<String, dynamic>.from(e as Map));
+    WidgetsBinding.instance.addObserver(this);
+    _schedule();
+  }
+
+  // Events are fetched often while the screen is in use and rarely while the app sits in the background (saves battery).
+  bool _foreground = true;
+  bool _closed = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && !_closed) {
+      _poll?.cancel();
+      _schedule();
+    }
+  }
+
+  void _schedule() {
+    if (_closed) return;
+    _poll = Timer(Duration(milliseconds: _foreground ? 100 : 500), () async {
+      if (!_polling) {
+        _polling = true;
+        try {
+          final list = await _call<List<dynamic>>('poll') ?? const [];
+          for (final e in list) {
+            _ctl.add(Map<String, dynamic>.from(e as Map));
+          }
+        } catch (_) {
+          // A failed poll is retried on the next tick.
+        } finally {
+          _polling = false;
         }
-      } catch (_) {
-        // A failed poll is retried on the next tick.
-      } finally {
-        _polling = false;
       }
+      _schedule();
     });
   }
 
   @override
   Future<void> dispose() async {
+    _closed = true;
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     try {
       await _call('shutdown');
@@ -90,9 +120,16 @@ class NativeSipEngine implements SipEngine {
   @override
   Future<void> setRegistration(int id, bool on) => _call('setRegistration', {'id': id, 'on': on});
   @override
-  Future<int> makeCall(int accId, String uri) async => (await _call<int>('makeCall', {'acc': accId, 'uri': uri})) ?? -1;
+  Future<int> makeCall(int accId, String uri, {bool video = false}) async =>
+      (await _call<int>('makeCall', {'acc': accId, 'uri': uri, 'video': video})) ?? -1;
   @override
-  Future<void> answer(int callId) => _call('answer', {'call': callId});
+  Future<void> answer(int callId, {bool video = false}) => _call('answer', {'call': callId, 'video': video});
+  @override
+  Future<void> setCamera(int callId, bool on) => _call('setCamera', {'call': callId, 'on': on});
+  @override
+  Future<void> switchCamera(int callId) => _call('switchCamera', {'call': callId});
+  @override
+  Future<void> addVideo(int callId, bool on) => _call('addVideo', {'call': callId, 'on': on});
   @override
   Future<void> hangup(int callId, {int code = 603}) => _call('hangup', {'call': callId, 'code': code});
   @override
@@ -145,6 +182,8 @@ class NativeSipEngine implements SipEngine {
   Future<Map<String, dynamic>> audioStatus() async => Map<String, dynamic>.from(await _call<Map<dynamic, dynamic>>('audioStatus') ?? const {});
   @override
   Future<void> setDnd(bool on) => _call('setDnd', {'on': on});
+  @override
+  Future<void> setVideoQuality(int level) => _call('setVideoQuality', {'level': level});
 
   @override
   Future<void> ringStart(String path) => _call('ringStart', {'path': path});
@@ -207,7 +246,7 @@ class MockSipEngine implements SipEngine {
   }
 
   @override
-  Future<int> makeCall(int accId, String uri) async {
+  Future<int> makeCall(int accId, String uri, {bool video = false}) async {
     final id = _next++;
     _emit({'type': 'call', 'call': id, 'state': 'dialing', 'code': 0, 'reason': ''});
     _later(500, () => _emit({'type': 'call', 'call': id, 'state': 'ringing', 'code': 180, 'reason': 'Ringing'}));
@@ -216,7 +255,13 @@ class MockSipEngine implements SipEngine {
   }
 
   @override
-  Future<void> answer(int callId) async =>
+  Future<void> setCamera(int callId, bool on) async {}
+  @override
+  Future<void> switchCamera(int callId) async {}
+  @override
+  Future<void> addVideo(int callId, bool on) async {}
+  @override
+  Future<void> answer(int callId, {bool video = false}) async =>
       _emit({'type': 'call', 'call': callId, 'state': 'active', 'code': 200, 'reason': 'OK'});
   @override
   Future<void> hangup(int callId, {int code = 603}) async =>
@@ -264,6 +309,8 @@ class MockSipEngine implements SipEngine {
   Future<Map<String, dynamic>> audioStatus() async => {'mic': true};
   @override
   Future<void> setDnd(bool on) async {}
+  @override
+  Future<void> setVideoQuality(int level) async {}
 
   @override
   Future<void> ringStart(String path) async {}

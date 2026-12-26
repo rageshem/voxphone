@@ -7,6 +7,7 @@ import '../state/app_scope.dart';
 import '../state/app_state.dart';
 import '../theme/glass.dart';
 import 'account_chip.dart';
+import 'video_view.dart';
 
 /// Full-window call screen shown while there is at least one call (live or just ended).
 class CallView extends StatefulWidget {
@@ -21,6 +22,7 @@ class CallView extends StatefulWidget {
 class _CallViewState extends State<CallView> {
   Timer? _tick;
   bool _pad = false;
+  bool _vidFull = true; // video calls open on the full video screen; "More" shows the usual call controls
 
   @override
   void initState() {
@@ -64,6 +66,7 @@ class _CallViewState extends State<CallView> {
     final inCall = c.phase == CallPhase.active || c.phase == CallPhase.held;
     // A conference is one screen for everybody in it (the individual calls stay behind it).
     final confView = app.inConf(c) && app.confCalls.length >= 2;
+    if (c.video && inCall && _vidFull && !confView) return _videoScreen(app, c);
 
     // Attended transfer: this call is the consultation leg of another call.
     final origin = app.consultOf.entries.where((e) => e.value == c.engineId).map((e) => e.key).firstOrNull;
@@ -155,6 +158,58 @@ class _CallViewState extends State<CallView> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// Video call: the other person fills the screen, the own camera is a small picture in the corner.
+  Widget _videoScreen(AppState app, CallInfo c) {
+    final ar = (c.vidW > 0 && c.vidH > 0) ? c.vidW / c.vidH : 3 / 4;
+    Widget btn(IconData i, String tip, VoidCallback? f, {bool on = false, Color? color, double size = 54}) =>
+        GlassButton(size: size, icon: i, active: on, color: color, tooltip: tip, onTap: f);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: ColoredBox(
+        color: Colors.black,
+        child: Stack(children: [
+          Positioned.fill(
+            child: Center(child: AspectRatio(aspectRatio: ar, child: const NativeVideoView(kind: 'remote'))),
+          ),
+          Positioned(
+            top: 12,
+            left: 14,
+            right: 130,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
+              Text(_status(c), style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+            ]),
+          ),
+          Positioned(
+            top: 10,
+            right: 10,
+            width: 100,
+            height: 136,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: c.camOn
+                  ? const NativeVideoView(kind: 'local')
+                  : const ColoredBox(color: Colors.black87, child: Center(child: Icon(Icons.videocam_off_rounded, color: Colors.white54, size: 30))),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 14,
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              btn(c.muted ? Icons.mic_off_rounded : Icons.mic_rounded, 'Mute', () => app.toggleMute(c), on: c.muted),
+              btn(c.camOn ? Icons.videocam_rounded : Icons.videocam_off_rounded, c.camOn ? 'Camera off' : 'Camera on', () => app.toggleCamera(c), on: !c.camOn),
+              btn(Icons.cameraswitch_rounded, 'Front / back camera', c.camOn ? () => app.flipCamera(c) : null),
+              btn(app.speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded, 'Speaker', () => app.toggleSpeaker(), on: app.speakerOn),
+              btn(Icons.more_horiz_rounded, 'More call controls', () => setState(() => _vidFull = false)),
+              btn(Icons.call_end_rounded, 'End call', () => app.hangup(c), color: P.bad),
+            ]),
+          ),
+        ]),
       ),
     );
   }
@@ -289,9 +344,20 @@ class _CallViewState extends State<CallView> {
         Column(children: [
           GlassButton(size: 64 * k, icon: Icons.call_rounded, color: P.good, tooltip: 'Answer', onTap: () => app.answer(c)),
           const SizedBox(height: 6),
-          Text('Answer', style: TextStyle(fontSize: 12, color: P.muted)),
+          Text(c.wantVideo ? 'Voice only' : 'Answer', style: TextStyle(fontSize: 12, color: P.muted)),
         ]),
+        if (c.wantVideo)
+          Column(children: [
+            GlassButton(size: 64 * k, icon: Icons.videocam_rounded, color: P.good, tooltip: 'Answer with video', onTap: () => app.answer(c, video: true)),
+            const SizedBox(height: 6),
+            Text('Video', style: TextStyle(fontSize: 12, color: P.muted)),
+          ]),
       ]);
+
+  Future<void> _addVideo(AppState app, CallInfo c) async {
+    final err = await app.setVideo(c, true);
+    if (err != null && mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(err)));
+  }
 
   Widget _controls(AppState app, CallInfo c, bool inCall, double k) {
     Widget item(IconData i, String l, VoidCallback? f, {bool on = false}) => SizedBox(
@@ -319,6 +385,10 @@ class _CallViewState extends State<CallView> {
         item(Icons.call_merge_rounded, 'Merge', inCall && app.otherLiveCall(c) != null ? () => _merge(app, c) : null),
     ];
     final row3 = [
+      if (c.video)
+        item(Icons.videocam_rounded, 'Video', inCall ? () => setState(() => _vidFull = true) : null)
+      else
+        item(Icons.videocam_outlined, 'Add video', inCall ? () => _addVideo(app, c) : null),
       item(app.speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded, 'Speaker', inCall ? () => app.toggleSpeaker() : null, on: app.speakerOn),
     ];
     return Column(mainAxisSize: MainAxisSize.min, children: [
