@@ -54,8 +54,26 @@ jobs:
         shell: pwsh
         run: ./tools/setup_android.ps1
 
+      # The signing key lives only in GitHub Secrets (never in the repository). With it, every build is signed with the
+      # same key and installs over the previous one. The build number rises with every run, so Android accepts it as an update.
+      - name: Prepare the signing key
+        env:
+          KS_B64: ${{ secrets.VOX_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/voxphone.jks"
+            echo "VOX_KEYSTORE_FILE=$RUNNER_TEMP/voxphone.jks" >> "$GITHUB_ENV"
+            echo "Signing key found."
+          else
+            echo "No signing key in the repository secrets: the debug key is used (the app must be uninstalled before each update)."
+          fi
+
       - name: Build the APK
-        run: flutter build apk --debug --target-platform android-arm64,android-arm
+        env:
+          VOX_KEYSTORE_PASSWORD: ${{ secrets.VOX_KEYSTORE_PASSWORD }}
+          VOX_KEY_ALIAS: ${{ secrets.VOX_KEY_ALIAS }}
+          VOX_KEY_PASSWORD: ${{ secrets.VOX_KEY_PASSWORD }}
+        run: flutter build apk --release --build-name=1.1.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_VERSION=1.1.${{ github.run_number }} --target-platform android-arm64
 
       # The APK is published as a release of this (private) repository. Releases do not count against the
       # Actions artifact storage quota, which a free account can fill up.
@@ -63,20 +81,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=build/app/outputs/flutter-apk/app-debug.apk
+          # GitHub turns spaces in file names into dots, so the file is called Pulse-Voxphone-<version>.apk (shown as "Pulse Voxphone <version>.apk")
+          VER="1.1.${{ github.run_number }}"
+          cp build/app/outputs/flutter-apk/app-release.apk "Pulse-Voxphone-$VER.apk"
+          APK="Pulse-Voxphone-$VER.apk"
           SUM="$(sha256sum "$APK" | cut -d' ' -f1)"
           echo "APK sha256: $SUM"
-          gh release create "debug-${{ github.run_number }}" "$APK" \
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" "$APK#Pulse Voxphone $VER.apk" \
             --target "${{ github.sha }}" --prerelease \
-            --title "VOXPHONE Android debug build ${{ github.run_number }}" \
-            --notes "Debug-signed test build of commit ${{ github.sha }}. For testing only. SHA-256: $SUM"
+            --title "Pulse Voxphone $VER" \
+            --notes "Test build (release mode) of commit ${{ github.sha }}. Signed with the key from the repository secrets when present, otherwise with a temporary key. SHA-256: $SUM"
 
       # Also kept as a short-lived artifact; a full quota must not fail the whole build.
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: voxphone-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: Pulse-Voxphone
+          path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 3
           if-no-files-found: error
-
