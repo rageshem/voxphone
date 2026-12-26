@@ -196,6 +196,7 @@ object SipCore {
         if (!started) return
         try {
             ringStop()
+            freeTone(dialTone); dialTone = null; freeTone(keyTone); keyTone = null
             for (c in calls.values) try { c.delete() } catch (_: Throwable) {}
             calls.clear()
             for (a in accs.values) try { a.delete() } catch (_: Throwable) {}
@@ -768,7 +769,7 @@ object SipCore {
     }
 
     fun dialTone(on: Boolean) {
-        if (!on) { try { dialTone?.stop() } catch (_: Throwable) {}; dialTone = null; return }
+        if (!on) { try { dialTone?.stop() } catch (_: Throwable) {}; freeTone(dialTone); dialTone = null; return }
         if (dialTone != null) return
         try {
             val mgr = ep!!.audDevManager()
@@ -778,7 +779,7 @@ object SipCore {
             g.play(v, true)
             g.startTransmit(mgr.playbackDevMedia)
             dialTone = g
-        } catch (_: Throwable) { dialTone = null }
+        } catch (_: Throwable) { freeTone(dialTone); dialTone = null }
     }
 
     fun keyTone(digit: String) {
@@ -793,8 +794,12 @@ object SipCore {
             val d = ToneDesc(); d.freq1 = sv(row[k / 4]); d.freq2 = sv(col[k % 4]); d.on_msec = sv(90); d.off_msec = sv(10); d.volume = sv(0)
             val v = ToneDescVector(); v.add(d)
             g.play(v, false)
-        } catch (_: Throwable) { keyTone = null }
+        } catch (_: Throwable) { freeTone(keyTone); keyTone = null }
     }
+
+    /** A tone must be freed here, on a PJSIP thread. If it is left to Android's garbage collector, the cleanup runs on a
+     *  thread PJSIP does not know and PJSIP aborts the whole app (seen as a crash a few seconds into a call). */
+    fun freeTone(g: ToneGenerator?) { if (g == null) return; try { g.stop() } catch (_: Throwable) {}; try { g.delete() } catch (_: Throwable) {} }
 
     // ------------------------------------------------------------------------------------------- ringing (when no screen is alive)
 
@@ -1007,7 +1012,7 @@ object SipCore {
         }
         private fun stopRingback() {
             val g = ringback ?: return
-            try { g.stop() } catch (_: Throwable) {}
+            freeTone(g)
             ringback = null
         }
 
@@ -1032,6 +1037,7 @@ object SipCore {
             }
             if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED) {
                 try { dropVideo() } catch (_: Throwable) {}
+                freeTone(tone); tone = null
                 for (peer in confPeers.toList()) calls[peer]?.confPeers?.remove(ci.id)
                 confPeers.clear()
                 markDead(ci.id)
@@ -1092,6 +1098,7 @@ object SipCore {
         fun sendDtmfDigits(digits: String, mode: String) {
             if (mode == "inband") {
                 val am = getAudioMedia(-1)
+                freeTone(tone); tone = null
                 val g = ToneGenerator(); g.createToneGenerator()
                 val v = ToneDigitVector()
                 for (c in digits) {
