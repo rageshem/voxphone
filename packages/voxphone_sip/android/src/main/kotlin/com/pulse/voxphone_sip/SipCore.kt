@@ -700,12 +700,21 @@ object SipCore {
         val prm = CallVidSetStreamParam()
         if (on) {
             needCamera()
+            c.videoOff = false
             prm.dir = org.pjsip.pjsua2.pjmedia_dir.PJMEDIA_DIR_ENCODING_DECODING
             if (idx >= 0) { prm.medIdx = idx; c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_CHANGE_DIR, prm) }
             else { prm.medIdx = -1; c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_ADD, prm) }
         } else if (idx >= 0) {
-            prm.medIdx = idx
-            c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_REMOVE, prm)
+            // Nothing is coming from the other side (for example a PBX that accepted video for a phone without video):
+            // do not renegotiate the call, only stop the camera and hide the video. A renegotiation can drop such a call.
+            if (c.rxPackets() == 0L) {
+                try { prm.medIdx = idx; c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_STOP_TRANSMIT, prm) } catch (_: Throwable) {}
+                c.videoOff = true
+                c.dropVideo()
+            } else {
+                prm.medIdx = idx
+                c.vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_REMOVE, prm)
+            }
         }
     }
 
@@ -907,6 +916,15 @@ object SipCore {
         private var shownLocal: android.view.Surface? = null
         private var lastW = 0
         private var lastH = 0
+        private var lastRx = 0L
+        /** Set when the user chose "voice only" without a video stream to remove: the video is ignored for the rest of the call. */
+        @Volatile var videoOff = false
+
+        /** Video packets received so far: zero means the other side sends no picture (a black screen). */
+        fun rxPackets(): Long = try {
+            val i = videoMedIdx()
+            if (i < 0) 0L else getStreamStat(i).rtcp.rxStat.pkt.toLong()
+        } catch (_: Throwable) { 0L }
 
         fun videoMedIdx(): Int {
             val m = info.media
@@ -919,7 +937,7 @@ object SipCore {
             try { vidPrev?.delete() } catch (_: Throwable) {}
             vidPrev = null; vidWin = null; vidWinId = -2; shownRemote = null; shownLocal = null
             val was = videoActive
-            videoActive = false; lastW = 0; lastH = 0
+            videoActive = false; lastW = 0; lastH = 0; lastRx = 0L
             if (was) pushVideo()
         }
 
@@ -938,7 +956,7 @@ object SipCore {
                 cap = cmi.videoCapDev
                 sending = (cmi.dir and pjmedia_dir.PJMEDIA_DIR_ENCODING) != 0
             }
-            if (!active) { if (videoActive) dropVideo(); return }
+            if (!active || videoOff) { if (videoActive) dropVideo(); return }
             // The self view is started again every time: the camera may have been switched.
             try { vidPrev?.stop() } catch (_: Throwable) {}
             try { vidPrev?.delete() } catch (_: Throwable) {}
@@ -977,7 +995,10 @@ object SipCore {
         @Synchronized fun checkVideoSize() {
             if (!videoActive) return
             val (w, h) = remoteSize()
-            if (w > 0 && h > 0 && (w != lastW || h != lastH)) pushVideo()
+            var changed = w > 0 && h > 0 && (w != lastW || h != lastH)
+            val rx = rxPackets()
+            if (rx > 0 && lastRx == 0L) { lastRx = rx; changed = true }
+            if (changed) pushVideo()
         }
 
         fun pushVideo() {
@@ -986,7 +1007,7 @@ object SipCore {
             if (w > 0) lastW = w
             if (h > 0) lastH = h
             val e = Ev(); e["type"] = "video"; e["call"] = id; e["active"] = videoActive; e["cam"] = camOn
-            e["w"] = lastW; e["h"] = lastH
+            e["w"] = lastW; e["h"] = lastH; e["rx"] = lastRx
             push(e)
             CallService.refresh(app)
         }

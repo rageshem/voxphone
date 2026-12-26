@@ -66,6 +66,12 @@ class _CallViewState extends State<CallView> {
     final inCall = c.phase == CallPhase.active || c.phase == CallPhase.held;
     // A conference is one screen for everybody in it (the individual calls stay behind it).
     final confView = app.inConf(c) && app.confCalls.length >= 2;
+    final note = app.takeVideoNotice();
+    if (note != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(note)));
+      });
+    }
     if (c.video && inCall && _vidFull && !confView) return _videoScreen(app, c);
 
     // Attended transfer: this call is the consultation leg of another call.
@@ -383,18 +389,6 @@ class _CallViewState extends State<CallView> {
             const SnackBar(content: Text('The other side did not accept video. The call stays a voice call.')));
       }
       return;
-    }
-    // The PBX may accept video on this phone's side while the other phone cannot send any: no picture ever arrives.
-    // Wait a little, then go back to a voice call instead of leaving a black screen.
-    for (var i = 0; i < 24; i++) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (!mounted || !c.video || !c.live) return;
-      if (c.vidW > 0) return;
-    }
-    await app.setVideo(c, false);
-    if (mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('No video came from the other side, so the call is back to voice only.')));
     }
   }
 

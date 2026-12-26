@@ -93,6 +93,7 @@ class CallInfo {
   bool video = false; // a video stream is running
   bool camOn = true; // the own camera is sending
   int vidW = 0, vidH = 0; // size of the picture received
+  int vidRx = 0; // video packets received: 0 = the other side sends no picture
   String dtmfSent = '';
   String? endReason;
 

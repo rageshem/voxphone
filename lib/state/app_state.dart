@@ -284,8 +284,29 @@ class AppState extends ChangeNotifier {
       c.vidW = w;
       c.vidH = h;
     }
+    final rx = e['rx'];
+    if (rx is int) c.vidRx = rx;
+    if (!c.video) c.vidRx = 0;
     // A video call is held in front of the face: use the loudspeaker.
     if (c.video && !was && !speakerOn) toggleSpeaker();
+    // No picture arrives (the PBX accepted video for a phone that has none): go back to voice instead of a black screen.
+    if (c.video && !was) {
+      Timer(const Duration(seconds: 12), () async {
+        if (c.live && c.video && c.vidRx == 0) {
+          await setVideo(c, false);
+          videoNotice = 'No video came from the other side, so the call is back to voice only.';
+          notifyListeners();
+        }
+      });
+    }
+  }
+
+  /// A short message for the call screen (shown once).
+  String? videoNotice;
+  String? takeVideoNotice() {
+    final n = videoNotice;
+    videoNotice = null;
+    return n;
   }
 
   void _onCall(Map<String, dynamic> e) {
