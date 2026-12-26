@@ -321,9 +321,10 @@ object SipCore {
         e["type"] = "incoming"; e["call"] = callId; e["acc"] = acc.uid; e["uri"] = ci.remoteUri; e["name"] = name
         e["video"] = ci.remVideoCount > 0
         push(e)
-        setCommunicationMode(true)
+        // The phone stays in normal audio mode while it rings (ring volume, not the quiet call volume); it switches to
+        // call mode when the call is answered.
         Notifier.incoming(app, callId, name, ci.remoteUri)
-        ringStart("")                                       // always ring from here: a Flutter screen in the background cannot be trusted to
+        ringStart("", true)                                 // always ring from here: a Flutter screen in the background cannot be trusted to
         CallService.refresh(app)
     }
 
@@ -336,6 +337,7 @@ object SipCore {
         p.statusCode = pjsip_status_code.PJSIP_SC_OK
         p.opt.audioCount = 1L
         p.opt.videoCount = if (video) 1L else 0L
+        setCommunicationMode(true)
         call(id).answer(p)
         ringStop()
         Notifier.cancelIncoming(app)
@@ -392,7 +394,7 @@ object SipCore {
     fun callCount(): Int = calls.size
 
     /** The screen closed while a call is ringing: ring from the service instead. */
-    fun onScreenGone() { if (calls.values.any { it.incomingPending }) ringStart("") }
+    fun onScreenGone() { if (calls.values.any { it.incomingPending }) ringStart("", true) }
 
     fun markDead(id: Int) { synchronized(dead) { dead.add(Pair(id, System.currentTimeMillis())) } }
 
@@ -411,6 +413,7 @@ object SipCore {
             }
         }
         for (c in free) try { c.delete() } catch (_: Throwable) {}
+        if (free.isNotEmpty()) CallService.refresh(app)      // the calls are gone now: the notification goes back to "Ready to receive calls"
         if (now - lastWatch >= 1000) {
             lastWatch = now
             for ((id, c) in calls.entries.toList()) {
@@ -800,8 +803,39 @@ object SipCore {
     /** The ringtone chosen in the app, used when a call arrives and no screen is open ('off' = silent). */
     @Volatile var ringPath = ""
 
-    @Synchronized fun ringStart(path: String) {
+    private var vibrator: android.os.Vibrator? = null
+
+    /** Rings the phone's vibrator in the usual call pattern until ringStop(). Needs the VIBRATE permission. */
+    private fun vibrateStart() {
+        try {
+            val v: android.os.Vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
+                (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            else @Suppress("DEPRECATION") (app.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator)
+            if (!v.hasVibrator()) return
+            vibrator = v
+            val pattern = longArrayOf(0, 800, 700)
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                @Suppress("DEPRECATION")
+                v.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0), attrs)
+            } else {
+                @Suppress("DEPRECATION") v.vibrate(pattern, 0)
+            }
+        } catch (_: Throwable) { vibrator = null }
+    }
+
+    @Synchronized fun ringStart(path: String, incoming: Boolean = false) {
         ringStop()
+        // A real incoming call follows the phone's ring mode: normal = sound + vibration, vibrate = vibration only,
+        // silent = nothing. A ringtone preview from Settings always plays.
+        val real = incoming || calls.values.any { it.incomingPending }
+        if (real) {
+            val rm = try { audioManager().ringerMode } catch (_: Throwable) { AudioManager.RINGER_MODE_NORMAL }
+            if (rm != AudioManager.RINGER_MODE_SILENT) vibrateStart()
+            if (rm != AudioManager.RINGER_MODE_NORMAL) return
+        }
         val chosen = if (path.isNotEmpty()) path else ringPath
         if (chosen == "off") return
         try {
@@ -826,6 +860,8 @@ object SipCore {
 
     @Synchronized fun ringStop() {
         ringPreview = false
+        try { vibrator?.cancel() } catch (_: Throwable) {}
+        vibrator = null
         try { ringer?.stop() } catch (_: Throwable) {}
         try { ringer?.release() } catch (_: Throwable) {}
         ringer = null
