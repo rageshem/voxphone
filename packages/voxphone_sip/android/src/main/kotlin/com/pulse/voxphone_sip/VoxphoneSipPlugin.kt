@@ -80,7 +80,7 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "refreshAudioDevices" -> run(result) { null }
             "audioStatus" -> run(result) { SipCore.audioStatus() }
             "setDnd" -> { SipCore.dnd = SipCore.b(a["on"]); result.success(null) }
-            "ringStart" -> { SipCore.ringStart(SipCore.s(a["path"])); SipCore.ringPreview = SipCore.callCount() == 0; SipCore.ringPreviewAt = System.currentTimeMillis(); result.success(null) }
+            "ringStart" -> if (SipCore.isRinging() && SipCore.hasIncoming()) result.success(null) else { SipCore.ringStart(SipCore.s(a["path"])); SipCore.ringPreview = SipCore.callCount() == 0; SipCore.ringPreviewAt = System.currentTimeMillis(); result.success(null) }
             "ringStop" -> { SipCore.ringStop(); Notifier.cancelIncoming(SipCore.app); result.success(null) }
             "keyTone" -> run(result) { SipCore.keyTone(SipCore.s(a["digit"])); null }
             "dialTone" -> run(result) { SipCore.dialTone(SipCore.b(a["on"])); null }

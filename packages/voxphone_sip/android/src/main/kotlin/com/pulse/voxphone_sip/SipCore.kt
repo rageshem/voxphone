@@ -323,7 +323,7 @@ object SipCore {
         push(e)
         setCommunicationMode(true)
         Notifier.incoming(app, callId, name, ci.remoteUri)
-        if (!flutterAttached) ringStart("")                 // no screen alive to ring: ring from here
+        ringStart("")                                       // always ring from here: a Flutter screen in the background cannot be trusted to
         CallService.refresh(app)
     }
 
@@ -466,7 +466,7 @@ object SipCore {
 
     fun onCallStateChanged() {
         CallService.refresh(app)
-        if (calls.values.none { c -> c.incomingPending }) { Notifier.cancelIncoming(app); if (!flutterAttached) ringStop() }
+        if (calls.values.none { c -> c.incomingPending }) { Notifier.cancelIncoming(app); ringStop() }
     }
 
     // ------------------------------------------------------------------------------------------- audio
@@ -817,6 +817,9 @@ object SipCore {
             ringer = mp
         } catch (_: Throwable) { ringer = null }
     }
+
+    fun isRinging(): Boolean = ringer != null
+    fun hasIncoming(): Boolean = calls.values.any { it.incomingPending }
 
     @Volatile var ringPreview = false
     @Volatile var ringPreviewAt = 0L
