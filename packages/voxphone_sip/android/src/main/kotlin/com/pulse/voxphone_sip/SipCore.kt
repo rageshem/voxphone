@@ -923,7 +923,7 @@ object SipCore {
         /** Video packets received so far: zero means the other side sends no picture (a black screen). */
         fun rxPackets(): Long = try {
             val i = videoMedIdx()
-            if (i < 0) 0L else getStreamStat(i).rtcp.rxStat.pkt.toLong()
+            if (i < 0) 0L else getStreamStat(i.toLong()).rtcp.rxStat.pkt.toLong()
         } catch (_: Throwable) { 0L }
 
         fun videoMedIdx(): Int {

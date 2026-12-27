@@ -181,6 +181,18 @@ class _CallViewState extends State<CallView> {
           Positioned.fill(
             child: Center(child: AspectRatio(aspectRatio: ar, child: const NativeVideoView(kind: 'remote'))),
           ),
+          // No picture yet: say what is going on instead of showing a plain black screen.
+          if (c.vidRx == 0)
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 32),
+                    child: _BlinkText('Connecting video...'),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             top: 12,
             left: 14,
@@ -567,4 +579,34 @@ class _AvatarState extends State<_Avatar> with SingleTickerProviderStateMixin {
       ),
     );
   }
+}
+
+/// Text that fades in and out slowly (used while the other side has not sent any video yet).
+class _BlinkText extends StatefulWidget {
+  const _BlinkText(this.text);
+  final String text;
+
+  @override
+  State<_BlinkText> createState() => _BlinkTextState();
+}
+
+class _BlinkTextState extends State<_BlinkText> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween<double>(begin: 0.25, end: 1.0).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+        child: Text(
+          widget.text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: Colors.white, letterSpacing: 0.3),
+        ),
+      );
 }
