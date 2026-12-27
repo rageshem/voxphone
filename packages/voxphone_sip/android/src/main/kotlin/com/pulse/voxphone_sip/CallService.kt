@@ -29,7 +29,7 @@ class CallService : Service() {
      *  Re-checked at every start, call start and call end, because the user's battery choices change what is held when idle. */
     private fun applyLocks() {
         val inCall = SipCore.callCount() > 0
-        val saver = Power.saver(this)
+        val saver = Power.effectiveSaver(this)
         val wantWake = inCall || !saver
         val wantFast = inCall || (Power.fastWifi(this) && !saver)
         try {
@@ -85,7 +85,8 @@ class CallService : Service() {
             // Android refused (for example a start from the background): the app still works while it is visible.
             try { startForeground(Notifier.SERVICE_ID, n) ; running = true } catch (_: Throwable) { running = false; stopSelf() }
         }
-        if (running) applyLocks()
+        self = this
+        if (running) { applyLocks(); Power.arm(this) }
         return START_STICKY
     }
 
@@ -103,7 +104,7 @@ class CallService : Service() {
         }
     }
 
-    override fun onDestroy() { running = false; releaseLocks(); super.onDestroy() }
+    override fun onDestroy() { running = false; self = null; releaseLocks(); super.onDestroy() }
 
     companion object {
         const val ACTION_QUIT = "com.pulse.voxphone_sip.QUIT"
@@ -114,6 +115,9 @@ class CallService : Service() {
         }
         /** Updates the notification text and the service type when calls start or end. */
         fun refresh(ctx: Context) { if (running) start(ctx) }
+        @Volatile private var self: CallService? = null
+        /** Re-evaluates the wake lock and the Wi-Fi lock without starting anything (used by the working-hours alarm). */
+        fun reapply() { self?.applyLocks() }
         fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, CallService::class.java)) } catch (_: Throwable) {}; running = false }
     }
 }

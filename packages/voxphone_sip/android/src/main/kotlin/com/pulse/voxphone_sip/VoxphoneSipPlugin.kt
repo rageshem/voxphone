@@ -80,13 +80,19 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "setAudioDevices" -> run(result) { SipCore.setAudioDevices(SipCore.i(a["input"], -1), SipCore.i(a["output"], -1)); null }
             "refreshAudioDevices" -> run(result) { null }
             "audioStatus" -> run(result) { SipCore.audioStatus() }
-            "powerGet" -> result.success(mapOf("fast" to Power.fastWifi(SipCore.app), "saver" to Power.saver(SipCore.app)))
-            "powerSet" -> { Power.set(SipCore.app, SipCore.b(a["fast"], false), SipCore.b(a["saver"], true)); CallService.refresh(SipCore.app); result.success(null) }
+            "powerGet" -> result.success(mapOf("fast" to Power.fastWifi(SipCore.app), "saver" to Power.saver(SipCore.app),
+                "schedOn" to Power.schedOn(SipCore.app), "schedStart" to Power.schedStart(SipCore.app), "schedEnd" to Power.schedEnd(SipCore.app), "schedDays" to Power.schedDays(SipCore.app)))
+            "powerSet" -> {
+                Power.set(SipCore.app, SipCore.b(a["fast"], false), SipCore.b(a["saver"], true))
+                if (a.containsKey("schedOn")) Power.setSchedule(SipCore.app, SipCore.b(a["schedOn"], false), SipCore.i(a["schedStart"]), SipCore.i(a["schedEnd"]), SipCore.i(a["schedDays"]))
+                Power.arm(SipCore.app); CallService.refresh(SipCore.app); CallService.reapply(); result.success(null)
+            }
             "pushState" -> result.success(mapOf("available" to Push.available(SipCore.app), "enabled" to Push.enabled(SipCore.app), "token" to (Push.token(SipCore.app).isNotEmpty())))
             "pushSet" -> { Push.set(SipCore.app, SipCore.b(a["on"], false)); result.success(null) }
             "traceGet" -> result.success(mapOf("on" to SipTrace.enabled(SipCore.app), "text" to SipTrace.tail(SipCore.app, 60000)))
             "traceSet" -> { SipTrace.set(SipCore.app, SipCore.b(a["on"], false)); result.success(null) }
             "traceClear" -> { SipTrace.clear(SipCore.app); result.success(null) }
+            "keepAwake" -> { PermissionAsker.keepAwake(SipCore.b(a["on"], false)); result.success(null) }
             "crashReport" -> { result.success(CrashReport.read(SipCore.app)) }
             "clearCrashReport" -> { CrashReport.clear(SipCore.app); result.success(null) }
             "setDnd" -> { SipCore.dnd = SipCore.b(a["on"]); result.success(null) }
@@ -111,6 +117,15 @@ object PermissionAsker {
 
     fun ask() {
         android.os.Handler(Looper.getMainLooper()).post { askNow() }     // the dialog must be started on the main thread
+    }
+
+    /** Keeps the screen from locking while a video call is shown (the flag is only on the app's own window). */
+    fun keepAwake(on: Boolean) {
+        android.os.Handler(Looper.getMainLooper()).post {
+            val w = activity?.window ?: return@post
+            if (on) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     fun askCamera() {

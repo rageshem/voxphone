@@ -15,8 +15,10 @@ object Notifier {
     const val SERVICE_ID = 4701
     const val INCOMING_ID = 4702
     const val WAKE_ID = 4703
+    const val VOICEMAIL_ID = 4705
     private const val CH_SERVICE = "voxphone_service"
     private const val CH_INCOMING = "voxphone_incoming"
+    private const val CH_VOICEMAIL = "voxphone_voicemail"
 
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -24,6 +26,9 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "VOXPHONE connection", NotificationManager.IMPORTANCE_LOW).apply {
             description = "Shows that VOXPHONE is ready to receive calls"
             setShowBadge(false)
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_VOICEMAIL, "Voicemail", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "New voicemail messages"
         })
         nm.createNotificationChannel(NotificationChannel(CH_INCOMING, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Incoming calls"
@@ -60,13 +65,13 @@ object Notifier {
             .build()
     }
 
-    fun incoming(ctx: Context, callId: Int, name: String, uri: String) {
+    fun incoming(ctx: Context, callId: Int, name: String, uri: String, video: Boolean = false) {
         try {
             ensureChannels(ctx)
             val who = if (name.isNotEmpty()) name else uri.substringAfter("sip:").substringBefore(">").substringBefore(";")
             val n = NotificationCompat.Builder(ctx, CH_INCOMING)
                 .setSmallIcon(R.drawable.ic_stat_call)
-                .setContentTitle("Incoming call")
+                .setContentTitle(if (video) "Incoming video call" else "Incoming call")
                 .setContentText(who)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -86,6 +91,28 @@ object Notifier {
 
     fun cancelIncoming(ctx: Context) {
         try { NotificationManagerCompat.from(ctx).cancel(INCOMING_ID); NotificationManagerCompat.from(ctx).cancel(WAKE_ID) } catch (_: Throwable) {}
+    }
+
+    /** New voicemail: one quiet notification with the number of new messages. Never says what the messages are. */
+    fun voicemail(ctx: Context, count: Int) {
+        try {
+            ensureChannels(ctx)
+            val n = NotificationCompat.Builder(ctx, CH_VOICEMAIL)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setContentTitle("Voicemail")
+                .setContentText(if (count == 1) "1 new message" else "$count new messages")
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(openApp(ctx))
+                .build()
+            NotificationManagerCompat.from(ctx).notify(VOICEMAIL_ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelVoicemail(ctx: Context) {
+        try { NotificationManagerCompat.from(ctx).cancel(VOICEMAIL_ID) } catch (_: Throwable) {}
     }
 
     /** The push test of the server's admin page arrived: a short, quiet confirmation. */

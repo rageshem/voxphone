@@ -229,6 +229,13 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------------- events
   void _onEvent(Map<String, dynamic> e) {
     switch (e['type']) {
+      case 'mwi':
+        final macc = _accOf[e['acc'] as int];
+        if (macc == null) break;
+        final nn = e['new'];
+        mwi[macc] = nn is int ? nn : 0;
+        notifyListeners();
+        break;
       case 'reg':
         final acc = _accOf[e['acc'] as int];
         if (acc == null) break;
@@ -286,12 +293,16 @@ class AppState extends ChangeNotifier {
     }
     final rx = e['rx'];
     if (rx is int) c.vidRx = rx;
+    c.videoAsk = e['ask'] == true;
+    if (!c.videoAsk) c.askDismissed = false;
     if (!c.video) c.vidRx = 0;
     // A video call is held in front of the face: use the loudspeaker.
     if (c.video && !was && !speakerOn) toggleSpeaker();
+    _syncAwake();
     // No picture arrives (the PBX accepted video for a phone that has none): go back to voice instead of a black screen.
     if (c.video && !was) {
-      Timer(const Duration(seconds: 12), () async {
+      // Video added during a call: the other person may need longer to decide than for a call that began with video.
+      Timer(Duration(seconds: c.wantVideo ? 12 : 30), () async {
         if (c.live && c.video && c.vidRx == 0) {
           await setVideo(c, false);
           videoNotice = 'No video came from the other side, so the call is back to voice only.';
@@ -299,6 +310,23 @@ class AppState extends ChangeNotifier {
         }
       });
     }
+  }
+
+  /// The other side started video: the own camera stays off until the user agrees.
+  Future<void> shareCamera(CallInfo c) async {
+    try {
+      await engine.setCamera(c.engineId, true);
+      c.camOn = true;
+      c.videoAsk = false;
+    } catch (e) {
+      videoNotice = (e is PlatformException ? e.message : null) ?? 'The camera could not be started.';
+    }
+    notifyListeners();
+  }
+
+  void dismissVideoAsk(CallInfo c) {
+    c.askDismissed = true;
+    notifyListeners();
   }
 
   /// A short message for the call screen (shown once).
@@ -345,6 +373,18 @@ class AppState extends ChangeNotifier {
         break;
     }
     if (prev != CallPhase.ended && c.phase == CallPhase.ended) _finish(c);
+    _syncAwake();
+  }
+
+  bool _awake = false;
+
+  /// Android: the screen must not lock while a video call is on (the picture is watched, not touched).
+  void _syncAwake() {
+    if (!Platform.isAndroid) return;
+    final on = calls.any((x) => x.live && x.video);
+    if (on == _awake) return;
+    _awake = on;
+    const MethodChannel('voxphone/sip').invokeMethod<void>('keepAwake', {'on': on}).catchError((_) {});
   }
 
   void _finish(CallInfo c) {
@@ -467,6 +507,10 @@ class AppState extends ChangeNotifier {
       return 'The call failed: $why';
     }
   }
+
+  /// New voicemail messages per account, as the server reports them.
+  final Map<int, int> mwi = {};
+  int get voicemailNew => mwi.values.fold(0, (a, b) => a + b);
 
   Future<String?> redial() {
     if (lastDialed.isEmpty) return Future.value('There is no number to redial yet.');

@@ -151,8 +151,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Record the call log'),
                   subtitle: const Text(
-                      'Keeps the messages exchanged with the server on this phone only. Login secrets and the push address are removed. '
-                      'Takes effect after the app is closed (Quit) and opened again. Switch off when done: it is then deleted.',
+                      'Keeps the messages exchanged with the server on this phone only. Login secrets and the push address are removed, '
+                      'but the log shows extension numbers and server addresses: share it only with your administrator. '
+                      'Takes effect after the app is closed (Quit) and opened again. It switches itself off and is deleted after 24 hours, '
+                      'or when you switch it off.',
                       style: TextStyle(fontSize: 12)),
                   value: on,
                   onChanged: (v) async {

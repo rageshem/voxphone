@@ -20,6 +20,8 @@ import org.pjsip.pjsua2.pjsua_call_vid_strm_op
 import org.pjsip.pjsua2.Endpoint
 import org.pjsip.pjsua2.EpConfig
 import org.pjsip.pjsua2.OnCallMediaStateParam
+import org.pjsip.pjsua2.OnCallRxOfferParam
+import org.pjsip.pjsua2.OnMwiInfoParam
 import org.pjsip.pjsua2.OnCallStateParam
 import org.pjsip.pjsua2.OnDtmfDigitParam
 import org.pjsip.pjsua2.OnIncomingCallParam
@@ -230,6 +232,7 @@ object SipCore {
             }
             for (a in accs.values) try { a.delete() } catch (_: Throwable) {}
             accs.clear(); accKeys.clear(); accCfgs.clear()
+            synchronized(mwiNew) { mwiNew.clear() }
             housekeepingTask?.cancel(false); housekeepingTask = null
             ep?.hangupAllCalls()
             ep?.libDestroy()
@@ -325,6 +328,21 @@ object SipCore {
     }
 
     /** The push token or the push switch changed: register again with (or without) the push parameters. */
+    // ------------------------------------------------------------------------------------------- voicemail (message waiting)
+    private val mwiNew = HashMap<Int, Int>()                 // account -> new voicemail messages, as the server last told us
+
+    /** The server says how many new voicemail messages an account has (RFC 3842). */
+    fun mwi(acc: Int, n: Int) {
+        val (before, total) = synchronized(mwiNew) {
+            val b = mwiNew.values.sum()
+            mwiNew[acc] = n
+            Pair(b, mwiNew.values.sum())
+        }
+        val e = Ev(); e["type"] = "mwi"; e["acc"] = acc; e["new"] = n
+        push(e)
+        if (total > before) Notifier.voicemail(app, total) else if (total == 0) Notifier.cancelVoicemail(app)
+    }
+
     fun applyPush() {
         val params = Push.contactParams(app)
         for ((uid, cfg) in accCfgs.entries.toList()) {
@@ -383,7 +401,7 @@ object SipCore {
         push(e)
         // The phone stays in normal audio mode while it rings (ring volume, not the quiet call volume); it switches to
         // call mode when the call is answered.
-        Notifier.incoming(app, callId, name, ci.remoteUri)
+        Notifier.incoming(app, callId, name, ci.remoteUri, ci.remVideoCount > 0)
         try { androidx.core.app.NotificationManagerCompat.from(app).cancel(Notifier.WAKE_ID) } catch (_: Throwable) {}
         ringStart("", true)                                 // always ring from here: a Flutter screen in the background cannot be trusted to
         CallService.refresh(app)
@@ -723,6 +741,8 @@ object SipCore {
             if (!c.videoActive) continue
             try { applyCaptureOrient(c.capDev) } catch (_: Throwable) {}
             c.checkVideoSize()
+            // The camera starts a moment after the call media: look again until the self view is running.
+            if (c.needsPreview()) { try { c.updateVideo(); attachVideo() } catch (_: Throwable) {} }
         }
     }
 
@@ -730,10 +750,12 @@ object SipCore {
         val c = call(id)
         val idx = c.videoMedIdx()
         if (idx < 0) return
+        if (on) needCamera()
         val prm = CallVidSetStreamParam()
         prm.medIdx = idx
         c.vidSetStream(if (on) pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_START_TRANSMIT else pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_STOP_TRANSMIT, prm)
         c.camOn = on
+        if (on && c.videoAsk) { c.videoAsk = false; try { c.updateVideo(); attachVideo() } catch (_: Throwable) {} }
         c.pushVideo()
     }
 
@@ -950,6 +972,15 @@ object SipCore {
 
     class VAccount(val uid: Int) : Account() {
         var sig = 0
+        override fun onMwiInfo(prm: OnMwiInfoParam) {
+            try {
+                val body = prm.rdata.wholeMsg.substringAfter("\r\n\r\n", "")
+                val waiting = Regex("(?i)Messages-Waiting:\\s*yes").containsMatchIn(body)
+                val n = Regex("(?i)Voice-Message:\\s*(\\d+)\\s*/").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: (if (waiting) 1 else 0)
+                SipCore.mwi(uid, n.coerceIn(0, 999))
+            } catch (_: Throwable) {}
+        }
+
         override fun onRegState(prm: OnRegStateParam) {
             val code = prm.code
             var state = "failed"
@@ -984,12 +1015,18 @@ object SipCore {
         private var lastRx = 0L
         /** Set when the user chose "voice only" without a video stream to remove: the video is ignored for the rest of the call. */
         @Volatile var videoOff = false
+        /** The other side started video during the call: its picture is shown, the own camera stays off until the user agrees. */
+        @Volatile var videoAsk = false
 
         /** Video packets received so far: zero means the other side sends no picture (a black screen). */
         fun rxPackets(): Long = try {
             val i = videoMedIdx()
             if (i < 0) 0L else getStreamStat(i.toLong()).rtcp.rxStat.pkt.toLong()
         } catch (_: Throwable) { 0L }
+
+        private var previewTries = 0
+        /** True (at most 20 times, once a second) while video runs but the self view has not started yet. */
+        fun needsPreview(): Boolean = videoActive && vidPrev == null && !videoOff && camOn && previewTries++ < 20
 
         fun videoMedIdx(): Int {
             val m = info.media
@@ -1000,7 +1037,7 @@ object SipCore {
         @Synchronized fun dropVideo() {
             try { vidPrev?.stop() } catch (_: Throwable) {}
             try { vidPrev?.delete() } catch (_: Throwable) {}
-            vidPrev = null; vidWin = null; vidWinId = -2; shownRemote = null; shownLocal = null
+            vidPrev = null; vidWin = null; vidWinId = -2; shownRemote = null; shownLocal = null; previewTries = 0; videoAsk = false
             val was = videoActive
             videoActive = false; lastW = 0; lastH = 0; lastRx = 0L
             if (was) pushVideo()
@@ -1029,7 +1066,7 @@ object SipCore {
             vidPrev = null; shownLocal = null
             if (win != org.pjsip.pjsua2.pjsua2.INVALID_ID && win != vidWinId) { vidWin = VideoWindow(win); vidWinId = win; shownRemote = null }
             capDev = cap
-            if (sending && cap >= 0) {
+            if (sending && cap >= 0 && !videoAsk) {
                 try {
                     val pv = VideoPreview(cap)
                     pv.start(VideoPreviewOpParam())
@@ -1038,7 +1075,13 @@ object SipCore {
             }
             val first = !videoActive
             videoActive = true
-            if (first) camOn = true
+            if (first) {
+                camOn = true
+                if (videoAsk) {                              // started by the other side: no picture of us until the user agrees
+                    try { val sp = CallVidSetStreamParam(); sp.medIdx = videoMedIdx(); vidSetStream(pjsua_call_vid_strm_op.PJSUA_CALL_VID_STRM_STOP_TRANSMIT, sp) } catch (_: Throwable) {}
+                    camOn = false
+                }
+            }
             pushVideo()
         }
 
@@ -1073,7 +1116,7 @@ object SipCore {
             if (w > 0) lastW = w
             if (h > 0) lastH = h
             val e = Ev(); e["type"] = "video"; e["call"] = id; e["active"] = videoActive; e["cam"] = camOn
-            e["w"] = lastW; e["h"] = lastH; e["rx"] = lastRx
+            e["w"] = lastW; e["h"] = lastH; e["rx"] = lastRx; e["ask"] = videoAsk
             push(e)
             CallService.refresh(app)
         }
@@ -1130,6 +1173,18 @@ object SipCore {
                 markDead(ci.id)
             }
             onCallStateChanged()
+        }
+
+        /** A re-INVITE with a video line: accept it (receive first), so that "Add video" from the other side can work at all. */
+        override fun onCallRxOffer(prm: OnCallRxOfferParam) {
+            try {
+                val wantsVideo = Regex("(?m)^m=video\\s+[1-9]").containsMatchIn(prm.offer.wholeSdp)
+                if (wantsVideo && !videoOff) {
+                    prm.opt.audioCount = 1L
+                    prm.opt.videoCount = 1L
+                    if (!videoActive) videoAsk = true
+                }
+            } catch (_: Throwable) {}
         }
 
         override fun onCallMediaState(prm: OnCallMediaStateParam) {

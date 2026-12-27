@@ -165,6 +165,23 @@ class _DialerPageState extends State<DialerPage> {
                   Text(regLabel(app.reg[a.id] ?? RegState.off), style: TextStyle(fontSize: 12.5, color: P.muted)),
                 ]),
               ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: TextButton.icon(
+                onPressed: () async {
+                  final err = await app.dial('*97');
+                  if (!mounted) return;
+                  setState(() => _msg = err);
+                  if (err == null) widget.onCallStarted();
+                },
+                icon: Badge(
+                  isLabelVisible: app.voicemailNew > 0,
+                  label: Text('${app.voicemailNew}'),
+                  child: const Icon(Icons.voicemail_rounded, size: 20),
+                ),
+                label: Text(app.voicemailNew > 0 ? 'Voicemail (${app.voicemailNew} new)' : 'Voicemail'),
+              ),
+            ),
             TextField(
               controller: _ctl,
               focusNode: _focus,

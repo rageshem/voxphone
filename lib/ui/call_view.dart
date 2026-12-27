@@ -193,6 +193,24 @@ class _CallViewState extends State<CallView> {
                 ),
               ),
             ),
+          if (c.videoAsk && !c.askDismissed)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 84,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
+                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(14)),
+                child: Row(children: [
+                  Expanded(
+                    child: Text('${c.title} is sharing video. Share your camera too?',
+                        style: const TextStyle(fontSize: 13, color: Colors.white)),
+                  ),
+                  TextButton(onPressed: () => app.dismissVideoAsk(c), child: const Text('Not now')),
+                  FilledButton(onPressed: () => app.shareCamera(c), child: const Text('Share')),
+                ]),
+              ),
+            ),
           Positioned(
             top: 12,
             left: 14,

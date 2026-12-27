@@ -18,6 +18,10 @@ class _PowerSectionState extends State<PowerSection> {
   bool _pushAvail = false;
   bool _push = false;
   bool _pushToken = false;
+  bool _sOn = false;
+  int _sStart = 9 * 60;
+  int _sEnd = 18 * 60;
+  int _sDays = 31; // Monday to Friday, Monday = bit 0
 
   @override
   void initState() {
@@ -32,6 +36,10 @@ class _PowerSectionState extends State<PowerSection> {
         setState(() {
           _fast = m['fast'] == true;
           _saver = m['saver'] != false;
+          _sOn = m['schedOn'] == true;
+          _sStart = (m['schedStart'] as int?) ?? _sStart;
+          _sEnd = (m['schedEnd'] as int?) ?? _sEnd;
+          _sDays = (m['schedDays'] as int?) ?? _sDays;
         });
       }
     } catch (_) {}
@@ -50,7 +58,14 @@ class _PowerSectionState extends State<PowerSection> {
 
   Future<void> _save() async {
     try {
-      await _ch.invokeMethod<void>('powerSet', {'fast': _fast, 'saver': _saver});
+      await _ch.invokeMethod<void>('powerSet', {
+        'fast': _fast,
+        'saver': _saver,
+        'schedOn': _sOn,
+        'schedStart': _sStart,
+        'schedEnd': _sEnd,
+        'schedDays': _sDays,
+      });
     } catch (_) {}
   }
 
@@ -66,6 +81,22 @@ class _PowerSectionState extends State<PowerSection> {
       final m = await _ch.invokeMapMethod<String, dynamic>('pushState');
       if (m != null && mounted) setState(() => _pushToken = m['token'] == true);
     } catch (_) {}
+  }
+
+  String _fmt(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+
+  Future<void> _pick(bool start) async {
+    final cur = start ? _sStart : _sEnd;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: cur ~/ 60, minute: cur % 60));
+    if (t == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _sStart = t.hour * 60 + t.minute;
+      } else {
+        _sEnd = t.hour * 60 + t.minute;
+      }
+    });
+    _save();
   }
 
   @override
@@ -114,6 +145,43 @@ class _PowerSectionState extends State<PowerSection> {
               }
             : null,
       ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Working hours'),
+        subtitle: Text(
+            'During these hours the phone stays ready for calls (the battery saver is paused). Outside them the battery saver applies. '
+            'Saved on this phone. Needs the battery saver to be on.',
+            style: TextStyle(fontSize: 12, color: P.muted)),
+        value: _sOn && _saver,
+        onChanged: (_ready && _saver)
+            ? (v) {
+                setState(() => _sOn = v);
+                _save();
+              }
+            : null,
+      ),
+      if (_sOn && _saver) ...[
+        Row(children: [
+          OutlinedButton(onPressed: () => _pick(true), child: Text('From ${_fmt(_sStart)}')),
+          const SizedBox(width: 10),
+          OutlinedButton(onPressed: () => _pick(false), child: Text('To ${_fmt(_sEnd)}')),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (var i = 0; i < 7; i++)
+            FilterChip(
+              label: Text(const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]),
+              selected: (_sDays >> i) & 1 == 1,
+              onSelected: (on) {
+                final next = on ? (_sDays | (1 << i)) : (_sDays & ~(1 << i));
+                if (next == 0) return; // at least one day
+                setState(() => _sDays = next);
+                _save();
+              },
+            ),
+        ]),
+        const SizedBox(height: 6),
+      ],
     ]);
   }
 }

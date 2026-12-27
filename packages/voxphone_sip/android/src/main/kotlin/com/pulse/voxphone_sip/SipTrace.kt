@@ -24,12 +24,21 @@ object SipTrace {
     private val rxPrid = Regex("pn-prid=[^;>\\s]+")
     private val rxResp = Regex("response=\"[0-9a-fA-F]+\"")
 
+    private const val MAX_AGE_MS = 24L * 60 * 60 * 1000          // switches itself off after one day
+
     fun enabled(ctx: Context): Boolean = try {
-        ctx.getSharedPreferences("vox_diag", Context.MODE_PRIVATE).getBoolean("trace", false)
+        val p = ctx.getSharedPreferences("vox_diag", Context.MODE_PRIVATE)
+        var on = p.getBoolean("trace", false)
+        if (on && System.currentTimeMillis() - p.getLong("trace_at", 0L) > MAX_AGE_MS) {       // forgotten switch: off, and the file is deleted
+            p.edit().putBoolean("trace", false).apply()
+            clear(ctx)
+            on = false
+        }
+        on
     } catch (_: Throwable) { false }
 
     fun set(ctx: Context, on: Boolean) {
-        try { ctx.getSharedPreferences("vox_diag", Context.MODE_PRIVATE).edit().putBoolean("trace", on).apply() } catch (_: Throwable) {}
+        try { ctx.getSharedPreferences("vox_diag", Context.MODE_PRIVATE).edit().putBoolean("trace", on).putLong("trace_at", System.currentTimeMillis()).apply() } catch (_: Throwable) {}
         if (!on) clear(ctx)
     }
 
