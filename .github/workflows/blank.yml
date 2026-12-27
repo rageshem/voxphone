@@ -54,6 +54,39 @@ jobs:
         shell: pwsh
         run: ./tools/setup_android.ps1
 
+      # Optional push wake-up. The Firebase app file lives only in the repository secret FIREBASE_GOOGLE_SERVICES_JSON
+      # (paste the whole content of google-services.json there). Without the secret the app is built without push.
+      - name: Firebase configuration (optional)
+        env:
+          FB_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$FB_JSON" ]; then
+            python3 - <<'PY'
+          import json, os, re
+          from xml.sax.saxutils import escape
+          d = json.loads(os.environ["FB_JSON"])
+          c = next(x for x in d["client"] if x["client_info"]["android_client_info"]["package_name"] == "com.pulse.voxphone_android")
+          vals = {
+              "google_app_id": c["client_info"]["mobilesdk_app_id"],
+              "google_api_key": c["api_key"][0]["current_key"],
+              "gcm_defaultSenderId": d["project_info"]["project_number"],
+              "project_id": d["project_info"]["project_id"],
+          }
+          for k, v in vals.items():
+              if not re.fullmatch(r"[A-Za-z0-9_:.\-]+", v):
+                  raise SystemExit("unexpected characters in the Firebase value " + k)
+          os.makedirs("android/app/src/main/res/values", exist_ok=True)
+          with open("android/app/src/main/res/values/firebase_config.xml", "w") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n')
+              for k, v in vals.items():
+                  f.write('    <string name="%s" translatable="false">%s</string>\n' % (k, escape(v)))
+              f.write('</resources>\n')
+          print("Firebase configuration written (values not shown).")
+          PY
+          else
+            echo "No FIREBASE_GOOGLE_SERVICES_JSON secret: building without push."
+          fi
+
       # The signing key lives only in GitHub Secrets (never in the repository). With it, every build is signed with the
       # same key and installs over the previous one. The build number rises with every run, so Android accepts it as an update.
       - name: Prepare the signing key
