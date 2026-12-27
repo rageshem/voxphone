@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 object Notifier {
     const val SERVICE_ID = 4701
     const val INCOMING_ID = 4702
+    const val WAKE_ID = 4703
     private const val CH_SERVICE = "voxphone_service"
     private const val CH_INCOMING = "voxphone_incoming"
 
@@ -50,7 +51,7 @@ object Notifier {
         return NotificationCompat.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle("VOXPHONE")
-            .setContentText(if (calls > 0) "On a call" else "Ready to receive calls")
+            .setContentText(if (calls > 0) "Call in progress" else "Running")
             .setOngoing(true)
             .setCategory(if (calls > 0) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openApp(ctx))
@@ -83,5 +84,28 @@ object Notifier {
         }
     }
 
-    fun cancelIncoming(ctx: Context) { try { NotificationManagerCompat.from(ctx).cancel(INCOMING_ID) } catch (_: Throwable) {} }
+    fun cancelIncoming(ctx: Context) {
+        try { NotificationManagerCompat.from(ctx).cancel(INCOMING_ID); NotificationManagerCompat.from(ctx).cancel(WAKE_ID) } catch (_: Throwable) {}
+    }
+
+    /** A push wake-up arrived while the app was not running: opens the app (over the lock screen) so that it can register. */
+    fun wake(ctx: Context, who: String) {
+        try {
+            ensureChannels(ctx)
+            val n = NotificationCompat.Builder(ctx, CH_INCOMING)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setContentTitle("Incoming call")
+                .setContentText(if (who.isEmpty()) "Connecting..." else who)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setAutoCancel(true)
+                .setTimeoutAfter(45_000)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setFullScreenIntent(openApp(ctx), true)
+                .setContentIntent(openApp(ctx))
+                .build()
+            NotificationManagerCompat.from(ctx).notify(WAKE_ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
 }

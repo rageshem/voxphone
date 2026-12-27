@@ -24,4 +24,5 @@ android {
 
 dependencies {
     implementation "androidx.core:core-ktx:1.13.1"
+    implementation "com.google.firebase:firebase-messaging:24.1.0"      // optional push wake-up (inert without a Firebase configuration)
 }

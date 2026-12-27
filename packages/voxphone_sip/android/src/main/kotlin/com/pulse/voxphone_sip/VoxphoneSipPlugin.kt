@@ -80,6 +80,10 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
             "setAudioDevices" -> run(result) { SipCore.setAudioDevices(SipCore.i(a["input"], -1), SipCore.i(a["output"], -1)); null }
             "refreshAudioDevices" -> run(result) { null }
             "audioStatus" -> run(result) { SipCore.audioStatus() }
+            "powerGet" -> result.success(mapOf("fast" to Power.fastWifi(SipCore.app), "saver" to Power.saver(SipCore.app)))
+            "powerSet" -> { Power.set(SipCore.app, SipCore.b(a["fast"], false), SipCore.b(a["saver"], true)); CallService.refresh(SipCore.app); result.success(null) }
+            "pushState" -> result.success(mapOf("available" to Push.available(SipCore.app), "enabled" to Push.enabled(SipCore.app), "token" to (Push.token(SipCore.app).isNotEmpty())))
+            "pushSet" -> { Push.set(SipCore.app, SipCore.b(a["on"], false)); result.success(null) }
             "crashReport" -> { result.success(CrashReport.read(SipCore.app)) }
             "clearCrashReport" -> { CrashReport.clear(SipCore.app); result.success(null) }
             "setDnd" -> { SipCore.dnd = SipCore.b(a["on"]); result.success(null) }

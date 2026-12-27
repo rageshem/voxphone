@@ -12,6 +12,7 @@ import '../state/ringtones.dart';
 import '../state/window_size.dart';
 import '../theme/glass.dart';
 import 'background_calls.dart';
+import 'power_section.dart';
 import 'ringtone_section.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -71,6 +72,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _section('Ringtone', Icons.notifications_active_outlined, const RingtoneSection()),
         _section('Video', Icons.videocam_outlined, _video(app)),
         _section('Codecs', Icons.graphic_eq_rounded, _codecs(app)),
+        if (Platform.isAndroid) _section('Battery', Icons.battery_saver_outlined, const PowerSection()),
         _section('Network & security', Icons.lock_outline_rounded, _network(app)),
         if (app.engine is MockSipEngine)
           _section(

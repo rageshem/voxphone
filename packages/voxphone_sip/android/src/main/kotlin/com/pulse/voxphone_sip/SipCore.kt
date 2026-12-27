@@ -68,6 +68,9 @@ object SipCore {
     }
 
     lateinit var app: Context
+    /** Used by the push service, which can start in a fresh process before any screen exists. */
+    fun ensureApp(ctx: Context) { if (!::app.isInitialized) app = ctx.applicationContext }
+    fun isStarted(): Boolean = started
     @Volatile var flutterAttached = false   // a Flutter screen is alive and handles ringing and the incoming-call screen
 
     val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vox-sip") }
@@ -78,6 +81,7 @@ object SipCore {
     private var micAsked = false
     private val queue = ConcurrentLinkedDeque<Ev>()
     private val accs = HashMap<Int, VAccount>()          // worker thread only
+    private val accCfgs = HashMap<Int, AccountConfig>()  // worker thread only: kept to change the push parameters later
     private val accKeys = HashMap<String, Int>()         // "user@domain|transport" -> account id (worker thread only)
     private val calls = ConcurrentHashMap<Int, VCall>()
     private val dead = ArrayList<Pair<Int, Long>>()      // guarded by itself
@@ -85,7 +89,10 @@ object SipCore {
     private var nextAcc = 1
     private var dialTone: ToneGenerator? = null
     private var keyTone: ToneGenerator? = null
+    private var keyToneAt = 0L
+    private var dialToneAt = 0L
     private var threadReady = false
+    private var housekeepingTask: java.util.concurrent.ScheduledFuture<*>? = null
     private var lastWatch = 0L
     private val watch = HashMap<Int, Pair<Long, Long>>()  // call id -> (packets, since)
     private var speaker = false
@@ -183,9 +190,11 @@ object SipCore {
             e.libStart()
             try { setupVideoCodecs(e) } catch (_: Throwable) {}
             threadReady = false
-            worker.scheduleWithFixedDelay({ try { onWorker { housekeeping() } } catch (_: Throwable) {} }, 1, 1, TimeUnit.SECONDS)
+            housekeepingTask?.cancel(false)
+            housekeepingTask = worker.scheduleWithFixedDelay({ try { onWorker { housekeeping() } } catch (_: Throwable) {} }, 1, 1, TimeUnit.SECONDS)
         } catch (t: Throwable) {
             try { e.libDestroy() } catch (_: Throwable) {}
+            try { e.delete() } catch (_: Throwable) {}
             ep = null
             started = false
             throw t
@@ -200,11 +209,16 @@ object SipCore {
             for (c in calls.values) try { c.delete() } catch (_: Throwable) {}
             calls.clear()
             for (a in accs.values) try { a.delete() } catch (_: Throwable) {}
-            accs.clear(); accKeys.clear()
+            accs.clear(); accKeys.clear(); accCfgs.clear()
+            housekeepingTask?.cancel(false); housekeepingTask = null
             ep?.hangupAllCalls()
             ep?.libDestroy()
+            // Free the engine object here, on a PJSIP thread. If it were left to the garbage collector it would be cleaned up
+            // later on a thread PJSIP does not know (crash), and could even clear a newer engine started in the meantime.
+            try { ep?.delete() } catch (_: Throwable) {}
         } catch (_: Throwable) {}
         ep = null
+        calls.clear(); watch.clear(); autoHeld.clear(); synchronized(dead) { dead.clear() }
         started = false
         setCommunicationMode(false)
         CallService.stop(app)
@@ -268,8 +282,10 @@ object SipCore {
             else -> pjmedia_srtp_use.PJMEDIA_SRTP_DISABLED
         }
         ac.mediaConfig.srtpSecureSignaling = if (transport == "tls") 1 else 0
+        ac.sipConfig.contactUriParams = Push.contactParams(app)
         acc.create(ac)
         accs[uid] = acc
+        accCfgs[uid] = ac
         accKeys[key] = uid
         CallService.start(app)                               // keeps the registration alive with the screen off
         return uid
@@ -277,8 +293,25 @@ object SipCore {
 
     fun removeAccount(id: Int) {
         val acc = accs.remove(id) ?: return
+        accCfgs.remove(id)
         accKeys.entries.removeAll { it.value == id }
         try { acc.delete() } catch (_: Throwable) {}
+    }
+
+    /** The push token or the push switch changed: register again with (or without) the push parameters. */
+    fun applyPush() {
+        val params = Push.contactParams(app)
+        for ((uid, cfg) in accCfgs.entries.toList()) {
+            val acc = accs[uid] ?: continue
+            try {
+                if (cfg.sipConfig.contactUriParams != params) { cfg.sipConfig.contactUriParams = params; acc.modify(cfg) }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /** Registers every account again now (after a push wake-up). */
+    fun refreshRegistrations() {
+        for (a in accs.values) try { a.setRegistration(true) } catch (_: Throwable) {}
     }
 
     fun setRegistration(id: Int, on: Boolean) {
@@ -325,6 +358,7 @@ object SipCore {
         // The phone stays in normal audio mode while it rings (ring volume, not the quiet call volume); it switches to
         // call mode when the call is answered.
         Notifier.incoming(app, callId, name, ci.remoteUri)
+        try { androidx.core.app.NotificationManagerCompat.from(app).cancel(Notifier.WAKE_ID) } catch (_: Throwable) {}
         ringStart("", true)                                 // always ring from here: a Flutter screen in the background cannot be trusted to
         CallService.refresh(app)
     }
@@ -405,16 +439,19 @@ object SipCore {
     private fun housekeeping() {
         val now = System.currentTimeMillis()
         try { videoTick() } catch (_: Throwable) {}
+        // A keypad tone left connected keeps the phone's audio device (and so the microphone) open: release it when idle.
+        if (keyTone != null && now - keyToneAt > 1200) { freeTone(keyTone); keyTone = null }
+        if (dialTone != null && calls.isEmpty() && now - dialToneAt > 60000) { freeTone(dialTone); dialTone = null }
         val free = ArrayList<VCall>()
         synchronized(dead) {
             val it = dead.iterator()
             while (it.hasNext()) {
                 val d = it.next()
-                if (now - d.second > 1500) { calls.remove(d.first)?.let { c -> free.add(c) }; it.remove() }
+                if (now - d.second > 1500) { calls.remove(d.first)?.let { c -> free.add(c) }; watch.remove(d.first); it.remove() }
             }
         }
         for (c in free) try { c.delete() } catch (_: Throwable) {}
-        if (free.isNotEmpty()) CallService.refresh(app)      // the calls are gone now: the notification goes back to "Ready to receive calls"
+        if (free.isNotEmpty()) CallService.refresh(app)      // the calls are gone now: the notification goes back to "Running"
         if (now - lastWatch >= 1000) {
             lastWatch = now
             for ((id, c) in calls.entries.toList()) {
@@ -788,6 +825,7 @@ object SipCore {
             g.play(v, true)
             g.startTransmit(mgr.playbackDevMedia)
             dialTone = g
+            dialToneAt = System.currentTimeMillis()
         } catch (_: Throwable) { freeTone(dialTone); dialTone = null }
     }
 
@@ -803,6 +841,7 @@ object SipCore {
             val d = ToneDesc(); d.freq1 = sv(row[k / 4]); d.freq2 = sv(col[k % 4]); d.on_msec = sv(90); d.off_msec = sv(10); d.volume = sv(0)
             val v = ToneDescVector(); v.add(d)
             g.play(v, false)
+            keyToneAt = System.currentTimeMillis()
         } catch (_: Throwable) { freeTone(keyTone); keyTone = null }
     }
 

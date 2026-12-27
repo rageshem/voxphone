@@ -56,8 +56,7 @@ object CrashReport {
     // The app may read only its own log lines (Android rule): enough for the error and the place where it stopped.
     private fun logcatTail(): String = try {
         val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "time", "-t", "2500"))
-        val lines = p.inputStream.bufferedReader().readLines()
-        p.destroy()
+        val lines = try { p.inputStream.bufferedReader().use { it.readLines() } } finally { try { p.errorStream.close() } catch (_: Throwable) {}; p.destroy() }
         var at = -1
         for (i in lines.indices.reversed()) {
             val l = lines[i]

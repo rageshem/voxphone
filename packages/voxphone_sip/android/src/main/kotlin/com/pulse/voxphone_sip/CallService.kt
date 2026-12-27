@@ -23,21 +23,36 @@ class CallService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
 
-    /** Without these Android puts the CPU and the Wi-Fi to sleep and the PBX can no longer reach the phone. */
-    private fun acquireLocks() {
+    private var wifiFast = false
+
+    /** Without these Android puts the CPU and the Wi-Fi to sleep and the PBX can no longer reach the phone.
+     *  Re-checked at every start, call start and call end, because the user's battery choices change what is held when idle. */
+    private fun applyLocks() {
+        val inCall = SipCore.callCount() > 0
+        val saver = Power.saver(this)
+        val wantWake = inCall || !saver
+        val wantFast = inCall || (Power.fastWifi(this) && !saver)
         try {
-            if (wake == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voxphone:sip").apply { setReferenceCounted(false) }
+            if (wantWake) {
+                if (wake == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voxphone:sip").apply { setReferenceCounted(false) }
+                }
+                wake?.let { if (!it.isHeld) it.acquire() }
+            } else {
+                wake?.let { if (it.isHeld) it.release() }
+                wake = null
             }
-            wake?.let { if (!it.isHeld) it.acquire() }
         } catch (_: Throwable) {}
         try {
+            if (wifi != null && wifiFast != wantFast) { try { wifi?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}; wifi = null }
             if (wifi == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
                 @Suppress("DEPRECATION")
-                val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                val mode = if (!wantFast) WifiManager.WIFI_MODE_FULL
+                           else if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifi = wm.createWifiLock(mode, "voxphone:sip").apply { setReferenceCounted(false) }
+                wifiFast = wantFast
             }
             wifi?.let { if (!it.isHeld) it.acquire() }
         } catch (_: Throwable) {}
@@ -70,7 +85,7 @@ class CallService : Service() {
             // Android refused (for example a start from the background): the app still works while it is visible.
             try { startForeground(Notifier.SERVICE_ID, n) ; running = true } catch (_: Throwable) { running = false; stopSelf() }
         }
-        if (running) acquireLocks()
+        if (running) applyLocks()
         return START_STICKY
     }
 
