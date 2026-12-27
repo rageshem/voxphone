@@ -509,7 +509,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// New voicemail messages per account, as the server reports them.
-  final Map<int, int> mwi = {};
+  final Map<String, int> mwi = {};
   int get voicemailNew => mwi.values.fold(0, (a, b) => a + b);
 
   Future<String?> redial() {
