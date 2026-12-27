@@ -48,7 +48,9 @@ object CrashReport {
                 sb.append("Phone: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                     .append(", Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n\n")
                 sb.append(logcatTail())
-                File(ctx.filesDir, FILE).writeText(sb.toString().take(30000))
+                val head = sb.toString().take(20000)
+                val trace = SipTrace.tail(ctx, 40000)
+                File(ctx.filesDir, FILE).writeText(if (trace.isEmpty()) head else head + "\n\nSIP call log (end of it):\n" + trace)
             } catch (_: Throwable) {}
         }.start()
     }

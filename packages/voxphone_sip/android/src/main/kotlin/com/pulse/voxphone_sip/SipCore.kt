@@ -155,6 +155,8 @@ object SipCore {
 
     // ------------------------------------------------------------------------------------------- lifecycle
 
+    @Volatile private var traceWriter: org.pjsip.pjsua2.LogWriter? = null   // kept referenced while the engine runs (optional call log)
+
     fun init(a: Map<*, *>) {
         if (started) return                                  // the process (and its registrations) outlived the screen
         libError?.let { throw IllegalStateException(it) }
@@ -166,13 +168,22 @@ object SipCore {
             val ec = EpConfig()
             ec.logConfig.level = 3
             ec.logConfig.consoleLevel = 0
+            if (SipTrace.enabled(app)) {
+                try { val w = SipTrace.Writer(app); traceWriter = w; ec.logConfig.writer = w; ec.logConfig.level = 5 } catch (_: Throwable) { traceWriter = null }
+            }
             ec.uaConfig.userAgent = cleanDisplay(s(a["userAgent"]).ifEmpty { "VOXPHONE/1.0" })
             ec.uaConfig.maxCalls = 8
             ec.medConfig.ecTailLen = 200                     // echo cancellation
             val stun = s(a["stun"])
             if (stun.isNotEmpty() && safeHost(stun)) ec.uaConfig.stunServer.add(stun)
-            try { org.pjsip.PjCameraInfo2.SetCameraManager(app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager) } catch (_: Throwable) {}
+            try { org.pjsip.PjCameraInfo2.SetCameraManager(app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager) } catch (t: Throwable) { SipTrace.note(app, "camera manager not set: $t") }
             e.libInit(ec)
+            if (SipTrace.enabled(app)) try {
+                val dv = e.vidDevManager().enumDev2()
+                val names = ArrayList<String>()
+                for (q in 0 until dv.size) names.add("#" + dv[q].id + " " + dv[q].name + " dir=" + dv[q].dir)
+                SipTrace.note(app, "video devices: " + dv.size + " " + names.joinToString("; ") + "; camera permission=" + cameraAllowed())
+            } catch (t: Throwable) { SipTrace.note(app, "video devices not listed: $t") }
             val port = i(a["port"]).coerceIn(0, 65535)
             val tc = TransportConfig()
             tc.port = port.toLong()                          // 0 = random local port
@@ -208,6 +219,15 @@ object SipCore {
             freeTone(dialTone); dialTone = null; freeTone(keyTone); keyTone = null
             for (c in calls.values) try { c.delete() } catch (_: Throwable) {}
             calls.clear()
+            // Tell the server we are going away (REGISTER with expires 0) so it marks the phone offline at once,
+            // and give the network a moment (at most 1.5 s) to deliver it before the engine is torn down.
+            for (a in accs.values) try { a.setRegistration(false) } catch (_: Throwable) {}
+            val until = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < until) {
+                val pending = accs.values.any { try { it.getInfo().regIsActive } catch (_: Throwable) { false } }
+                if (!pending) break
+                try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+            }
             for (a in accs.values) try { a.delete() } catch (_: Throwable) {}
             accs.clear(); accKeys.clear(); accCfgs.clear()
             housekeepingTask?.cancel(false); housekeepingTask = null
@@ -217,7 +237,7 @@ object SipCore {
             // later on a thread PJSIP does not know (crash), and could even clear a newer engine started in the meantime.
             try { ep?.delete() } catch (_: Throwable) {}
         } catch (_: Throwable) {}
-        ep = null
+        ep = null; traceWriter = null
         calls.clear(); watch.clear(); autoHeld.clear(); synchronized(dead) { dead.clear() }
         started = false
         setCommunicationMode(false)
@@ -995,6 +1015,7 @@ object SipCore {
                 cap = cmi.videoCapDev
                 sending = (cmi.dir and pjmedia_dir.PJMEDIA_DIR_ENCODING) != 0
             }
+            SipTrace.note(app, "video media: active=$active window=$win capDev=$cap sending=$sending off=$videoOff")
             if (!active || videoOff) { if (videoActive) dropVideo(); return }
             // The self view is started again every time: the camera may have been switched.
             try { vidPrev?.stop() } catch (_: Throwable) {}
@@ -1007,7 +1028,7 @@ object SipCore {
                     val pv = VideoPreview(cap)
                     pv.start(VideoPreviewOpParam())
                     vidPrev = pv
-                } catch (_: Throwable) { vidPrev = null }
+                } catch (t: Throwable) { vidPrev = null; SipTrace.note(app, "self view not started: $t") }
             }
             val first = !videoActive
             videoActive = true

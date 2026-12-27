@@ -112,8 +112,86 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: const Icon(Icons.bug_report_outlined, size: 18),
                 label: const Text('Last crash report'),
               ),
+              if (Platform.isAndroid)
+                TextButton.icon(
+                  onPressed: _showCallLog,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: const Text('Call log (troubleshooting)'),
+                ),
             ])),
       ])),
+    );
+  }
+
+  /// Optional signalling log for troubleshooting calls. Off by default; it stays on the phone until the user copies it.
+  Future<void> _showCallLog() async {
+    const ch = MethodChannel('voxphone/sip');
+    bool on = false;
+    String text = '';
+    Future<void> load() async {
+      try {
+        final m = await ch.invokeMapMethod<String, dynamic>('traceGet');
+        on = m?['on'] == true;
+        text = (m?['text'] as String?) ?? '';
+      } catch (_) {}
+    }
+
+    await load();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Call log'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Record the call log'),
+                  subtitle: const Text(
+                      'Keeps the messages exchanged with the server on this phone only. Login secrets and the push address are removed. '
+                      'Takes effect after the app is closed (Quit) and opened again. Switch off when done: it is then deleted.',
+                      style: TextStyle(fontSize: 12)),
+                  value: on,
+                  onChanged: (v) async {
+                    try {
+                      await ch.invokeMethod<void>('traceSet', {'on': v});
+                    } catch (_) {}
+                    await load();
+                    setS(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                SelectableText(text.isEmpty ? 'Nothing recorded yet.' : text, style: const TextStyle(fontSize: 10)),
+              ]),
+            ),
+          ),
+          actions: [
+            if (text.isNotEmpty)
+              TextButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: text));
+                  if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Copied')));
+                },
+                child: const Text('Copy'),
+              ),
+            if (text.isNotEmpty)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await ch.invokeMethod<void>('traceClear');
+                  } catch (_) {}
+                  await load();
+                  setS(() {});
+                },
+                child: const Text('Clear'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      ),
     );
   }
 

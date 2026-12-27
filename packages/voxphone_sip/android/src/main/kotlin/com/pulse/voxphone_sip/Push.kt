@@ -56,6 +56,11 @@ object Push {
     /** A wake-up message arrived. Only a small, fixed set of fields is read; nothing from the message is executed. */
     fun onWake(ctx: Context, data: Map<String, String>) {
         if (!enabled(ctx)) return
+        if (data["t"] == "test") {                       // "Send test" on the VOXCORE push page
+            if (SipCore.isStarted()) SipCore.worker.execute { try { SipCore.onWorker { SipCore.refreshRegistrations() } } catch (_: Throwable) {} }
+            Notifier.pushTest(ctx)
+            return
+        }
         if (data["t"] != "call") return
         val from = (data["from"] ?: "").filter { it.isLetterOrDigit() || it in " +-_.@" }.take(64)
         SipCore.ensureApp(ctx)

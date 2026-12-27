@@ -88,6 +88,23 @@ object Notifier {
         try { NotificationManagerCompat.from(ctx).cancel(INCOMING_ID); NotificationManagerCompat.from(ctx).cancel(WAKE_ID) } catch (_: Throwable) {}
     }
 
+    /** The push test of the server's admin page arrived: a short, quiet confirmation. */
+    fun pushTest(ctx: Context) {
+        try {
+            ensureChannels(ctx)
+            val n = NotificationCompat.Builder(ctx, CH_SERVICE)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setContentTitle("VOXPHONE")
+                .setContentText("Push test received from the server")
+                .setAutoCancel(true)
+                .setTimeoutAfter(15_000)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            NotificationManagerCompat.from(ctx).notify(WAKE_ID + 1, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
     /** A push wake-up arrived while the app was not running: opens the app (over the lock screen) so that it can register. */
     fun wake(ctx: Context, who: String) {
         try {
