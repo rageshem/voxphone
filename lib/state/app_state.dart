@@ -96,7 +96,7 @@ class AppState extends ChangeNotifier {
     _sub = engine.events.listen(_onEvent);
     try {
       await engine.init({
-        'userAgent': 'VOXPHONE/1.0',
+        'userAgent': 'VOXPHONE/${const String.fromEnvironment('APP_VERSION', defaultValue: '1.2')}',
         'logPath': _prepareLog(),
         'stun': store.stun,
         'tlsVerify': store.tlsVerify,
@@ -384,8 +384,14 @@ class AppState extends ChangeNotifier {
     final on = calls.any((x) => x.live && x.video);
     if (on == _awake) return;
     _awake = on;
-    const MethodChannel('voxphone/sip').invokeMethod<void>('keepAwake', {'on': on}).catchError((_) {});
+    _awakeTimer?.cancel();
+    void send() => const MethodChannel('voxphone/sip').invokeMethod<void>('keepAwake', {'on': _awake}).catchError((_) {});
+    send();
+    // Said again every few seconds while the video lasts: the flag is lost when the screen is rebuilt, and this puts it back.
+    if (on) _awakeTimer = Timer.periodic(const Duration(seconds: 5), (_) => send());
   }
+
+  Timer? _awakeTimer;
 
   void _finish(CallInfo c) {
     final connected = c.connected != null;

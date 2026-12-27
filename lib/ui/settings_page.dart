@@ -90,7 +90,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Image.asset('assets/logo.png', height: 52, filterQuality: FilterQuality.high),
               const SizedBox(height: 8),
               Text(
-                'Pulse Voxphone ${const String.fromEnvironment('APP_VERSION', defaultValue: '1.1')} · SIP softphone with video.\nSIP engine: PJSIP (GPLv2 / commercial licence).',
+                'Pulse Voxphone ${const String.fromEnvironment('APP_VERSION', defaultValue: '1.2')} · SIP softphone with video.\nSIP engine: PJSIP (GPLv2 / commercial licence).',
                 style: TextStyle(color: P.muted, height: 1.5),
               ),
               const SizedBox(height: 8),
@@ -103,7 +103,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 6),
               TextButton.icon(
                 onPressed: () => showLicensePage(
-                    context: context, applicationName: 'PULSE VOXPHONE', applicationVersion: '1.0'),
+                    context: context, applicationName: 'PULSE VOXPHONE', applicationVersion: const String.fromEnvironment('APP_VERSION', defaultValue: '1.2')),
                 icon: const Icon(Icons.description_outlined, size: 18),
                 label: const Text('Open-source licences'),
               ),

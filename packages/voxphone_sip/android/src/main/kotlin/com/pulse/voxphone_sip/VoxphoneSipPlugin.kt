@@ -34,9 +34,9 @@ class VoxphoneSipPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activi
         SipCore.worker.execute { SipCore.onScreenGone() }
     }
 
-    override fun onAttachedToActivity(binding: ActivityPluginBinding) { PermissionAsker.activity = binding.activity }
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) { PermissionAsker.activity = binding.activity; PermissionAsker.applyAwake() }
     override fun onDetachedFromActivityForConfigChanges() { PermissionAsker.activity = null }
-    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) { PermissionAsker.activity = binding.activity }
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) { PermissionAsker.activity = binding.activity; PermissionAsker.applyAwake() }
     override fun onDetachedFromActivity() { PermissionAsker.activity = null }
 
     private fun run(result: MethodChannel.Result, block: () -> Any?) {
@@ -120,10 +120,19 @@ object PermissionAsker {
     }
 
     /** Keeps the screen from locking while a video call is shown (the flag is only on the app's own window). */
+    @Volatile private var wantAwake = false
+
     fun keepAwake(on: Boolean) {
+        wantAwake = on
+        applyAwake()
+    }
+
+    /** Also called when the screen (activity) is attached again, because the flag belongs to the window and is lost with it. */
+    fun applyAwake() {
         android.os.Handler(Looper.getMainLooper()).post {
-            val w = activity?.window ?: return@post
-            if (on) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val w = activity?.window
+            if (w == null) { SipTrace.note(SipCore.app, "keep-awake: no window to set it on (wanted=$wantAwake)"); return@post }
+            if (wantAwake) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }

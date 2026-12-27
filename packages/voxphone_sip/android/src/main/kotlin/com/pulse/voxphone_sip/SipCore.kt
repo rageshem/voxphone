@@ -1178,12 +1178,16 @@ object SipCore {
         /** A re-INVITE with a video line: accept it (receive first), so that "Add video" from the other side can work at all. */
         override fun onCallRxOffer(prm: OnCallRxOfferParam) {
             try {
-                val wantsVideo = Regex("(?m)^m=video\\s+[1-9]").containsMatchIn(prm.offer.wholeSdp)
-                if (wantsVideo && !videoOff) {
+                val sdp = prm.offer.wholeSdp
+                val hasVideoLine = Regex("(?m)^m=video").containsMatchIn(sdp)
+                val wantsVideo = Regex("(?m)^m=video\\s+[1-9]").containsMatchIn(sdp)
+                // The engine prepares as many media lines as the call setting says, and the answer has one line per line of the
+                // offer (a refused or removed video line included): if the two disagree the engine aborts. Keep them equal.
+                if (hasVideoLine) {
                     prm.opt.audioCount = 1L
                     prm.opt.videoCount = 1L
-                    if (!videoActive) videoAsk = true
                 }
+                if (wantsVideo && !videoOff && !videoActive) videoAsk = true
             } catch (_: Throwable) {}
         }
 
