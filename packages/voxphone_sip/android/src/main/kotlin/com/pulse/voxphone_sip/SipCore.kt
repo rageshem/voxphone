@@ -254,6 +254,9 @@ object SipCore {
             val uid = nextAcc++
             val acc = VAccount(uid)
             val ac = AccountConfig()
+            // pjsua2 starts with both OFF (unlike plain PJSIP): without them no camera picture is ever sent and no window is shown.
+            ac.videoConfig.autoTransmitOutgoing = true
+            ac.videoConfig.autoShowIncoming = true
             ac.idUri = "sip:voxphone@localhost"
             ac.mediaConfig.srtpUse = pjmedia_srtp_use.PJMEDIA_SRTP_DISABLED
             acc.create(ac)
@@ -289,6 +292,9 @@ object SipCore {
         acc.sig = sig
         val disp = cleanDisplay(s(a["displayName"]))
         val ac = AccountConfig()
+        // pjsua2 starts with both OFF (unlike plain PJSIP): without them no camera picture is ever sent and no window is shown.
+        ac.videoConfig.autoTransmitOutgoing = true
+        ac.videoConfig.autoShowIncoming = true
         ac.idUri = (if (disp.isEmpty()) "" else "\"$disp\" ") + "<sip:$user@$domain>"
         ac.regConfig.registrarUri = "sip:$domain" + transportParam(transport)
         ac.regConfig.timeoutSec = i(a["expiry"], 300).coerceIn(60, 3600).toLong()
