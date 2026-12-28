@@ -135,6 +135,18 @@ class VoxStyle {
   static VoxStyle byId(String? id) => all.firstWhere((s) => s.id == id, orElse: () => glassDark);
 }
 
+/// Tells the widgets that call [StyleScope.watch] to rebuild when another style is chosen. Without it a widget that Flutter
+/// considers unchanged (the background, a panel under a const parent) would keep drawing the colours of the old style.
+class StyleScope extends InheritedWidget {
+  const StyleScope({super.key, required this.styleId, required super.child});
+  final String styleId;
+
+  static void watch(BuildContext context) => context.dependOnInheritedWidgetOfExactType<StyleScope>();
+
+  @override
+  bool updateShouldNotify(StyleScope old) => old.styleId != styleId;
+}
+
 /// The palette of the style that is currently selected. Widgets rebuild when the style changes
 /// (AppState notifies), so reading these getters during build always gives the active colours.
 class P {
@@ -227,6 +239,7 @@ class GlassBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    StyleScope.watch(context);
     final s = P.s;
     return Stack(children: [
       Positioned.fill(
@@ -269,6 +282,7 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    StyleScope.watch(context);
     final s = P.s;
     if (s.soft) {
       return Container(
@@ -350,6 +364,7 @@ class _GlassButtonState extends State<GlassButton> {
 
   @override
   Widget build(BuildContext context) {
+    StyleScope.watch(context);
     final s = P.s;
     final c = widget.color;
     final enabled = widget.onTap != null;

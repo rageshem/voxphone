@@ -38,6 +38,36 @@ class _CallViewState extends State<CallView> {
     super.dispose();
   }
 
+  /// What the person is told when a call ends: plain words, no SIP code. (The code stays in the call log for troubleshooting.)
+  String _endText(CallInfo c) {
+    final code = int.tryParse((c.endReason ?? '').trim().split(' ').first) ?? 0;
+    switch (code) {
+      case 486:
+      case 600:
+        return 'Busy';
+      case 603:
+      case 604:
+        return 'Declined';
+      case 480:
+      case 404:
+      case 410:
+      case 503:
+        return 'Not available';
+      case 408:
+      case 504:
+        return 'No answer';
+      case 401:
+      case 403:
+      case 407:
+        return 'Call not allowed';
+      case 488:
+      case 606:
+        return 'Call could not be connected';
+      default:
+        return code >= 500 ? 'Call failed. Please try again.' : 'Call ended';
+    }
+  }
+
   String _status(CallInfo c, {bool conf = false}) {
     switch (c.phase) {
       case CallPhase.dialing:
@@ -52,7 +82,7 @@ class _CallViewState extends State<CallView> {
       case CallPhase.held:
         return 'On hold · ${fmtDuration(c.seconds)}';
       case CallPhase.ended:
-        return c.endReason == null || c.endReason!.isEmpty ? 'Call ended' : 'Call ended · ${c.endReason}';
+        return _endText(c);
     }
   }
 

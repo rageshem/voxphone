@@ -227,6 +227,26 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------------- events
+  /// What the person reads when the server refuses or does not answer a registration: plain words, with the code only when unknown.
+  String _regProblem(int code, String reason) {   // reason: kept for the call log, not shown
+    switch (code) {
+      case 401:
+      case 403:
+      case 407:
+        return 'Wrong extension or password.';
+      case 404:
+        return 'This extension does not exist on the server.';
+      case 0:
+      case 408:
+      case 480:
+      case 503:
+      case 504:
+        return 'The server is not reachable.';
+      default:
+        return code >= 500 ? 'The server has a problem. Try again later.' : 'The server refused the registration ($code).';
+    }
+  }
+
   void _onEvent(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'mwi':
@@ -246,7 +266,7 @@ class AppState extends ChangeNotifier {
           _ => RegState.off,
         };
         final code = e['code'] ?? 0;
-        regNote[acc] = reg[acc] == RegState.failed ? 'Registration failed ($code ${e['reason'] ?? ''})'.trim() : '';
+        regNote[acc] = reg[acc] == RegState.failed ? _regProblem(code is int ? code : int.tryParse('$code') ?? 0, '${e['reason'] ?? ''}') : '';
         break;
       case 'incoming':
         _onIncoming(e);

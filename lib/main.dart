@@ -62,9 +62,21 @@ class VoxPhoneApp extends StatelessWidget {
           title: 'Pulse Voxphone',
           debugShowCheckedModeBanner: false,
           theme: _themeFor(state.style),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(WindowPresets.byId(state.sizeId).textScale)),
-            child: child ?? const SizedBox.shrink(),
+          builder: (context, child) => StyleScope(
+            styleId: state.style.id,
+            // The status bar and navigation bar icons must contrast with the chosen style (dark icons on a light style).
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor: Colors.transparent,
+                statusBarIconBrightness: state.style.dark ? Brightness.light : Brightness.dark,
+                systemNavigationBarIconBrightness: state.style.dark ? Brightness.light : Brightness.dark,
+              ),
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(WindowPresets.byId(state.sizeId).textScale)),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
           ),
           home: const GlassBackground(child: Shell()),
         ),
